@@ -63,6 +63,12 @@ class _Escaped extends Markup {
     }
 }
 
+/**
+ * Mark a string as trusted HTML, so `html` inserts it without
+ * escaping. Never pass it user input.
+ *
+ * @param s An HTML string.
+ */
 export function raw (s:string):Markup {
     return new Markup(s)
 }
@@ -133,6 +139,15 @@ function _isListener (k:string, v:unknown):boolean {
 // data, is skipped so it cannot break out of the tag.
 const _ATTR = /^[a-z_:][-\w:.]*$/i
 
+/**
+ * The hyperscript function `html` is built on. Prefer the `html`
+ * tagged template. Throws when a void tag (such as `input`) has
+ * children.
+ *
+ * @param type A tag name, a microtags element class, or a function.
+ * @param props Attributes and props, or `null`.
+ * @param children Child nodes.
+ */
 export function h (
     type:string | ((...a:unknown[]) => unknown),
     props:Record<string, unknown> | null,
@@ -208,6 +223,19 @@ export function h (
 
 const _htm = htm.bind(h)
 
+/**
+ * Tagged template for HTML. Interpolated strings are escaped; markup
+ * from `html`, `h` or `raw` is inserted as-is. A microtags element
+ * class used as a tag renders through its `render` static. A function
+ * in a hole (such as a signal) is called once, and `on*` listener
+ * props are dropped, since the server output is static.
+ *
+ * ```ts
+ * html`<p class=${cls}>${text}</p>`
+ * ```
+ *
+ * @returns Markup; convert it with `String(m)` for the HTML.
+ */
 export function html (
     strings:TemplateStringsArray,
     ...values:unknown[]

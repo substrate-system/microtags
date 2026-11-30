@@ -29,24 +29,55 @@ try {
     )
 }
 
+/** Something the transform could not handle, with its location. */
 export interface TransformWarning {
+    /**
+     * `outside-chain`: a `.render(` call not in a `define` chain.
+     * `stripped-static`: `X.render(` after X's render link was
+     * stripped. `non-literal-tag`: `define(variable)` with `keep` set.
+     */
     kind:'outside-chain'|'stripped-static'|'non-literal-tag'
+    /** The `filename` option, when given. */
     file?:string
+    /** 1-based line number. */
     line:number
+    /** Human-readable description. */
     message:string
 }
 
+/** Options for `transform` and the bundler plugins. */
 export interface TransformOptions {
+    /**
+     * Also remove imports and declarations left unreferenced by the
+     * stripping, repeating until nothing changes. Default `false`.
+     */
     cascade?:boolean
+    /** Tag names whose `.render()` link is kept. */
     keep?:string[]
+    /** The source file's name, used in warnings. */
     filename?:string
 }
 
+/** The output of `transform`. */
 export interface TransformResult {
+    /** The transformed source. Line numbers match the input. */
     code:string
+    /** Calls the transform could not handle. */
     warnings:TransformWarning[]
 }
 
+/**
+ * Strip `.render()` links from `define` chains, so a client bundle has
+ * no server render code. A link is kept when its options are an object
+ * literal with `client: true`, or its tag is in `options.keep`. When
+ * any link is kept, `import 'microtags/render-support'` is appended.
+ *
+ * Removed spans become the same number of newlines, so line numbers
+ * do not shift. Requires the `typescript` peer dependency.
+ *
+ * @param code TypeScript or JavaScript source.
+ * @param options Keep list, cascade and filename.
+ */
 export function transform (
     code:string,
     options?:TransformOptions

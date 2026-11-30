@@ -158,7 +158,14 @@ export interface SetupContext<
      */
     peek<T>(sig:Signal<T>):T
 
-    /** Add a DOM event listener that is auto-removed on disconnect. */
+    /**
+     * Add a DOM event listener that is auto-removed on disconnect.
+     *
+     * @param target The element (or other target) to listen on.
+     * @param type The event name.
+     * @param handler The listener.
+     * @param options Passed to `addEventListener`.
+     */
     on<K extends keyof HTMLElementEventMap>(
         target:EventTarget,
         type:K,
@@ -214,18 +221,55 @@ export interface SetupContext<
     /** Register custom teardown to run on disconnect. */
     onCleanup(fn:() => void):void
 
-    /** Read an optional context value. */
+    /**
+     * Read the value of the nearest ancestor's provided context, or
+     * `undefined` when none provides it. Unlike `withContexts`, this
+     * does not wait for a provider.
+     *
+     * @param token A token made with `createContext`.
+     */
     consume<T>(token:ContextToken<T>):T | undefined
 }
 
+/**
+ * Handlers for the form-associated custom element callbacks, passed to
+ * `ctx.form()`. Every handler is optional.
+ */
 export interface FormLifecycleHandlers {
+    /** The owning form was reset. Restore the default value. */
     reset?:() => void
+    /**
+     * The element was disabled or enabled, directly or through a
+     * disabled `<fieldset>` ancestor.
+     */
     disabled?:(isDisabled:boolean) => void
+    /**
+     * The browser is restoring the value, after navigation (`mode` is
+     * `'restore'`) or from autofill (`mode` is `'autocomplete'`).
+     * `state` is what was last passed to `internals.setFormValue`.
+     * If it arrives before `ctx.form()` is called, it is replayed then.
+     */
     restore?:(state:FormData|string|null, mode:string) => void
+    /** The element's owning form changed. `null` when it has none. */
     associated?:(form:HTMLFormElement|null) => void
 }
 
+/**
+ * Extra setup context members for a component built with
+ * `.formAssociated()`.
+ */
 export interface FormAssociatedContext {
+    /**
+     * The host's `ElementInternals`. Use it to set the form value
+     * (`setFormValue`), validity, and ARIA defaults such as `role`.
+     * The same object is kept across reconnects.
+     */
     internals:ElementInternals
+    /**
+     * Register handlers for the form lifecycle callbacks. They are
+     * cleared when the host disconnects.
+     *
+     * @param handlers The callbacks to run; omit any you do not need.
+     */
     form(handlers:FormLifecycleHandlers):void
 }

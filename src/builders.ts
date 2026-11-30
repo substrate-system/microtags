@@ -25,11 +25,15 @@ import { factory } from './factory.js'
 // The serializer kind is decided here, by coercer identity, so the
 // server render support module never compares coercers from another
 // copy of the package.
+/** How a prop's value is serialized to a host attribute on the server. */
 export type PropKind =
     'prop-only' | 'schema' | 'boolean' | 'json' | 'coercer'
 
+/** Recorded metadata for one declared prop. */
 export interface PropMeta {
+    /** How the server serializes the prop's value. */
     kind:PropKind
+    /** Converts the prop's attribute string to its value. */
     coercer:Coercer<unknown>
 }
 
@@ -47,11 +51,45 @@ export interface RenderRecord {
 
 /** The DSL object passed to the withProps callback. */
 export type PropDSL = {
+    /**
+     * A number prop, backed by an attribute. The attribute string is
+     * parsed with `Number`; a missing or unparseable attribute is
+     * `NaN`.
+     */
     number():Coercer<number>
+    /**
+     * A string prop, backed by an attribute. A missing attribute is the
+     * empty string.
+     */
     string():Coercer<string>
+    /**
+     * A boolean prop, backed by an attribute. The attribute's presence
+     * is `true` (even `attr=""`), its absence is `false`.
+     */
     boolean():Coercer<boolean>
+    /**
+     * A JSON prop, backed by an attribute. A missing or unparseable
+     * attribute is `undefined`.
+     *
+     * @typeParam T The parsed value's type. Not checked at runtime.
+     */
     json<T>():Coercer<T | undefined>
+    /**
+     * A prop validated by a Standard Schema validator (Zod, Valibot,
+     * ArkType and so on), backed by an attribute. The raw attribute
+     * string is passed to the validator; a value that fails validation
+     * is `undefined`. Async validators throw.
+     *
+     * @param validator A synchronous Standard Schema validator.
+     */
     schema<T>(validator:StandardSchemaV1<unknown, T>):StandardSchemaV1<unknown, T>
+    /**
+     * A property-only prop, with no attribute. Its value is set through
+     * the host's property accessor, so it can hold any value (objects,
+     * arrays) without serializing to a string.
+     *
+     * @param initial The value before anything is assigned.
+     */
     prop<T>(initial:T):PropertyOnlyProp<T>
 }
 
@@ -78,14 +116,40 @@ export const propDSL:PropDSL = {
  *   tag, exactly like `document.querySelector('button')`.
  */
 export type RefsDSL = {
+    /**
+     * A single element ref. Resolves to the first element inside the
+     * host matching a tag name, typed from that tag.
+     *
+     * @param selector A tag name, e.g. `'button'`.
+     */
     one<K extends keyof HTMLElementTagNameMap>(
         selector:K
     ):SingleRefDef<HTMLElementTagNameMap[K]>
+    /**
+     * A single element ref. Resolves to the first element inside the
+     * host matching `selector`, or `[data-ref="<key>"]` when it is
+     * omitted.
+     *
+     * @param selector Optional CSS selector.
+     */
     one<T extends HTMLElement = HTMLElement>(selector?:string):SingleRefDef<T>
 
+    /**
+     * A multiple element ref. Resolves to an array of every element
+     * inside the host matching a tag name, typed from that tag.
+     *
+     * @param selector A tag name, e.g. `'li'`.
+     */
     all<K extends keyof HTMLElementTagNameMap>(
         selector:K
     ):MultipleRefDef<HTMLElementTagNameMap[K]>
+    /**
+     * A multiple element ref. Resolves to an array of every element
+     * inside the host matching `selector`, or `[data-ref="<key>"]` when
+     * it is omitted.
+     *
+     * @param selector Optional CSS selector.
+     */
     all<T extends HTMLElement = HTMLElement>(selector?:string):MultipleRefDef<T>
 }
 
@@ -121,17 +185,34 @@ export type RenderProps<Defs extends Record<string, PropDef>> = {
     [K in keyof Defs]:PropType<Defs[K]>
 }
 
+/** The argument passed to a component's render function. */
 export interface RenderContext<
     Props extends Record<string, PropDef> = Record<never, never>,
     RefDefs extends Record<string, RefDef> = Record<never, never>,
 > {
+    /** Plain values (not signals) for each declared prop. */
     props:RenderProps<Props>
+    /**
+     * The declared ref names, for `data-ref` values:
+     * `data-ref=${ctx.refs.button}`.
+     */
     refs:RefNames<RefDefs>
+    /** The component's tag name. */
     TAG:string
+    /** Serialized HTML for the host's children, or the empty string. */
     children:string
+    /**
+     * Extra host attributes that are not declared props, unescaped.
+     * They are already written on the host tag.
+     */
     attrs:Record<string, string>
 }
 
+/**
+ * A component's render function. Returns the host's inner HTML, either
+ * as a string or as markup from `microtags/htm`. It runs on the server,
+ * and in the browser for a class that kept its render link.
+ */
 export type RenderFn<
     Props extends Record<string, PropDef> = Record<never, never>,
     RefDefs extends Record<string, RefDef> = Record<never, never>,
@@ -139,10 +220,23 @@ export type RenderFn<
     ctx:RenderContext<Props, RefDefs>
 ) => string | Markup | BrowserMarkup
 
+/** Options for the builder's `.render()`. */
 export interface RenderOptions {
+    /**
+     * Keep the render function in the client bundle when the build
+     * transform (`microbuild`, or the esbuild/vite plugin) strips
+     * render links. Must be written as an object literal.
+     */
     client?:boolean
 }
 
+/**
+ * The `render` static on a class with a render link. Returns the full
+ * host tag as an HTML string: the host attributes from the props and
+ * `options.attrs`, around the render function's output.
+ *
+ * Throws unless `microtags/render-support` has been imported.
+ */
 export type StaticRenderFn<
     Props extends Record<string, PropDef>,
 > = (
@@ -161,6 +255,13 @@ export interface RenderParts {
     html:string
 }
 
+/**
+ * The `renderParts` static on a class with a render link. Like the
+ * `render` static, but returns the tag, attributes and inner HTML
+ * separately instead of one string.
+ *
+ * Throws unless `microtags/render-support` has been imported.
+ */
 export type StaticRenderPartsFn<
     Props extends Record<string, PropDef>,
 > = (
@@ -196,15 +297,33 @@ export type MicrotagElementClass<
      * string: `MyCounter.refs.dec`.
      */
     readonly refs:RefNames<RefDefs>
+    /**
+     * Render the full host tag to an HTML string. Present only when
+     * the builder chain called `.render()` and the build transform did
+     * not strip it. Throws unless `microtags/render-support` has been
+     * imported.
+     *
+     * @param props Values for the declared props.
+     * @param options `children` is the host's inner HTML passed to the
+     * render function; `attrs` are extra host attributes.
+     */
     readonly render:StaticRenderFn<Props>
+    /**
+     * Like `render`, but returns the host tag name, its attributes and
+     * its inner HTML separately. Present under the same conditions as
+     * `render`.
+     *
+     * @param props Values for the declared props.
+     * @param options `children` is the host's inner HTML passed to the
+     * render function; `attrs` are extra host attributes.
+     */
     readonly renderParts:StaticRenderPartsFn<Props>
+    /** The names of the declared props, in declaration order. */
     readonly props:readonly (keyof Props & string)[]
 }
 
-/**
- * Fluent builder that accumulates props/refs/contexts config
- * before registering a custom element via `.setup()`.
- */
+// The accumulated builder state. Each builder method returns a new
+// builder over a copy of it.
 interface BuilderConfig {
     tag:string
     coercers:Record<string, Coercer<unknown>>
@@ -217,6 +336,13 @@ interface BuilderConfig {
     formAssociated?:boolean
 }
 
+/**
+ * Fluent builder that accumulates props, refs, contexts and a render
+ * function, then registers the custom element with `.setup()`. Start
+ * one with `define(tagName)`.
+ *
+ * Each method returns a new builder and leaves the old one unchanged.
+ */
 export class ComponentBuilder<
     Props extends Record<string, PropDef> = Record<never, never>,
     RefDefs extends Record<string, RefDef> = Record<never, never>,
@@ -241,14 +367,34 @@ export class ComponentBuilder<
             cfg
     }
 
+    /** The tag name this builder registers. */
     get tagName ():string {
         return this._c.tag
     }
 
+    /** The tag name this builder registers. Alias of `tagName`. */
     get TAG ():string {
         return this._c.tag
     }
 
+    /**
+     * Declare the component's props. The callback receives the prop DSL
+     * and returns a record of prop definitions:
+     *
+     * ```ts
+     * .withProps(p => ({ count: p.number(), label: p.string() }))
+     * ```
+     *
+     * Each prop gets a signal on `ctx.props` in setup, a property
+     * accessor on the host, and (unless it is `p.prop()`) an observed
+     * attribute. A bare coercer function `(raw:string|null) => T` is
+     * also accepted as a definition.
+     *
+     * Call it before `.render()`: it drops a render function set
+     * earlier in the chain.
+     *
+     * @param fn Receives the prop DSL and returns the prop definitions.
+     */
     withProps<P extends Record<string, PropDef>> (
         fn:(p:PropDSL) => P
     ):ComponentBuilder<P, RefDefs, CtxDefs> {
@@ -293,6 +439,20 @@ export class ComponentBuilder<
         })
     }
 
+    /**
+     * Declare the elements inside the host that setup needs. The
+     * callback receives the refs DSL and returns a record of ref
+     * definitions:
+     *
+     * ```ts
+     * .withRefs(r => ({ button: r.one<HTMLButtonElement>() }))
+     * ```
+     *
+     * Refs resolve before setup runs and appear on `ctx.refs`; their
+     * names are on the class's static `refs`.
+     *
+     * @param fn Receives the refs DSL and returns the ref definitions.
+     */
     withRefs<R extends Record<string, RefDef>> (
         fn:(r:RefsDSL) => R
     ):ComponentBuilder<Props, R, CtxDefs, FormAssoc> {
@@ -303,6 +463,19 @@ export class ComponentBuilder<
         })
     }
 
+    /**
+     * Declare the contexts this component consumes. Return a record of
+     * tokens made with `createContext` from `microtags/context`:
+     *
+     * ```ts
+     * .withContexts(() => ({ theme: ThemeContext }))
+     * ```
+     *
+     * Setup waits until every declared context has a provider among
+     * the host's ancestors; values appear on `ctx.contexts`.
+     *
+     * @param fn Returns the context tokens, keyed by name.
+     */
     withContexts<C extends Record<string, ContextToken<unknown>>> (
         fn:(c:ContextDSL) => C
     ):ComponentBuilder<Props, RefDefs, C, FormAssoc> {
@@ -313,6 +486,14 @@ export class ComponentBuilder<
         })
     }
 
+    /**
+     * Make the element form-associated, so it takes part in a
+     * `<form>` like a native control: its value is submitted, and it
+     * is reset, disabled and restored along with the form.
+     *
+     * Setup's `ctx` gains `internals` (the host's `ElementInternals`)
+     * and `form(handlers)` for the form lifecycle callbacks.
+     */
     formAssociated ():ComponentBuilder<
         Props, RefDefs, CtxDefs, true
     > {
@@ -324,6 +505,18 @@ export class ComponentBuilder<
         })
     }
 
+    /**
+     * Set the function that renders the host's inner HTML. It powers
+     * the `render` and `renderParts` statics on the server and fills
+     * an empty host in the browser.
+     *
+     * The build transform strips this call from client bundles unless
+     * `options.client` is `true` or the tag is in its `keep` list.
+     *
+     * @param fn Returns the inner HTML from the props, ref names,
+     * children and extra attributes.
+     * @param _options Read by the build transform, not at runtime.
+     */
     render (
         fn:RenderFn<Props, RefDefs>,
         _options?:RenderOptions
@@ -334,6 +527,20 @@ export class ComponentBuilder<
         })
     }
 
+    /**
+     * Finish the chain: create the element class and register it with
+     * `customElements.define` (skipped when the tag is already
+     * registered, or outside a browser).
+     *
+     * `fn` runs each time the host connects, once its refs and
+     * contexts resolve. Effects, listeners and cleanups registered
+     * through `ctx` are torn down when the host disconnects.
+     *
+     * @param fn The setup function. Receives the setup context.
+     * @returns The element class, with `TAG`, `refs`, `props` and,
+     * when there is a render function, `render` and `renderParts`
+     * statics.
+     */
     setup (
         fn:(ctx:SetupContext<
             Props,
@@ -412,7 +619,19 @@ export class ComponentBuilder<
     }
 }
 
-/** Create a new component builder for the given tag name. */
+/**
+ * Start defining a custom element. Chain `withProps`, `withRefs`,
+ * `withContexts`, `formAssociated` and `render` as needed, then call
+ * `setup` to register it.
+ *
+ * ```ts
+ * export const Counter = define('my-counter')
+ *     .withProps(p => ({ count: p.number() }))
+ *     .setup(ctx => { ... })
+ * ```
+ *
+ * @param tagName The custom element name. Must contain a hyphen.
+ */
 export function define (tagName:string):ComponentBuilder {
     return new ComponentBuilder(tagName)
 }

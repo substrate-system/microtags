@@ -21,6 +21,7 @@ export interface PreactElementClass<P = any> {
 /** Map from callback prop name to DOM event name. */
 export type EventMap = Record<string, string>
 
+/** Options for `toPreact`. */
 export interface ToPreactOptions<E extends EventMap = EventMap> {
     /** e.g. `{ onChange: 'number-input:change' }` */
     events?:E
@@ -53,6 +54,7 @@ export type PreactProps<C, E extends EventMap = Record<never, never>> =
     PassthroughProps &
     { children?:never }
 
+/** The Preact component `toPreact` returns. */
 export type PreactComponent<C, E extends EventMap> =
     FunctionComponent<PreactProps<C, E>>
 

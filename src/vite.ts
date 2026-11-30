@@ -2,11 +2,21 @@ import type { Plugin } from 'vite'
 import { transform } from './build.js'
 import type { TransformOptions } from './build.js'
 
+/** Options for the microtags Vite plugin. */
 export interface MicrotagsViteOptions
     extends TransformOptions {
+    /** Which files to transform. Default `/\.(ts|js|mjs)$/`. */
     filter?:RegExp
 }
 
+/**
+ * Vite plugin that runs `transform` from `microtags/build` on every
+ * matching file, stripping `.render()` links from client code. Server
+ * (SSR) modules are left unchanged, so they keep their render links.
+ * Transform warnings become Vite warnings.
+ *
+ * @param options Filter, keep list and cascade.
+ */
 export function microtags (
     options?:MicrotagsViteOptions
 ):Plugin {

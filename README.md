@@ -782,23 +782,22 @@ define('themed-card')
 
 ---------------------------------------------------------
 
+
 ### `builder.formAssociated()`
 
-Make hosts of this component form-associated custom elements. The host
-gets an `ElementInternals` object, available in setup as
-`ctx.internals`. With it the component can call `setFormValue`,
-`setValidity`, set ARIA defaults, and participate in the containing
-form.
+The host element gets an
+[`ElementInternals` object](https://developer.mozilla.org/en-US/docs/Web/API/ElementInternals),
+available in setup as `ctx.internals`. With it the component can
+call `setFormValue`, `setValidity`, set ARIA defaults, and participate in the
+containing form.
 
 ```ts
 class ComponentBuilder {
-    formAssociated ():ComponentBuilder<
-        Props, RefDefs, CtxDefs, true
-    >
+    formAssociated ():ComponentBuilder<Props, RefDefs, CtxDefs, true>
 }
 ```
 
-A form-associated host:
+A __form-associated host__:
 
 - contributes a value to `FormData` under its `name` attribute
 - takes part in constraint validation (`:valid` / `:invalid`)

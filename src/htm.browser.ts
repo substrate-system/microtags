@@ -59,6 +59,12 @@ export class Markup {
 // on the prototype, so the brand stays out of the declared type
 (Markup.prototype as unknown as Record<symbol, boolean>)[_M] = true
 
+/**
+ * Mark a string as trusted HTML, so `html` inserts it without
+ * escaping. Never pass it user input.
+ *
+ * @param s An HTML string.
+ */
 export function raw (s:string):Markup {
     return new Markup(null, s)
 }
@@ -144,6 +150,15 @@ function _str (c:unknown):string {
     return `<${t}${a}>${inner}</${t}>`
 }
 
+/**
+ * The hyperscript function `html` is built on. Prefer the `html`
+ * tagged template. Throws when a void tag (such as `input`) has
+ * children.
+ *
+ * @param type A tag name, a microtags element class, or a function.
+ * @param props Attributes and props, or `null`.
+ * @param children Child nodes.
+ */
 export function h (
     type:VType,
     props:Record<string, unknown> | null,
@@ -162,6 +177,19 @@ export function h (
 
 const _htm = htm.bind(h)
 
+/**
+ * Tagged template for HTML. In the browser it returns a description
+ * of nodes for `mount`, which binds the reactive parts: a function in
+ * a hole (such as a signal) updates the DOM when it changes, and an
+ * `on*` prop holding a function becomes an event listener. Strings
+ * are inserted as text; use `raw` for trusted HTML.
+ *
+ * ```ts
+ * html`<button onclick=${inc}>${count}</button>`
+ * ```
+ *
+ * @returns Markup for `mount`; `String(m)` gives static HTML.
+ */
 export function html (
     strings:TemplateStringsArray,
     ...values:unknown[]

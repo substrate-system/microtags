@@ -55,6 +55,10 @@ export function runAll (fns:(() => void)[]):void {
     if (caught) throw firstError
 }
 
+/**
+ * Attribute values for `toAttributes`. Falsy values are omitted, `true`
+ * writes the bare name, and an array is joined with spaces.
+ */
 export type Attrs = Record<string, undefined|null|string|number|boolean|(string|number)[]>
 
 /**
