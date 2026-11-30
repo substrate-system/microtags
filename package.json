@@ -120,7 +120,7 @@
     "test:bundles": "npx esbuild ./test/bundles.ts --bundle --format=cjs --platform=node | node"
   },
   "peerDependencies": {
-    "preact": "^10.29.7",
+    "preact": "^11.2.0",
     "typescript": ">=5.0.0"
   },
   "peerDependenciesMeta": {
