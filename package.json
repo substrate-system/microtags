@@ -120,8 +120,8 @@
     "test:bundles": "npx esbuild ./test/bundles.ts --bundle --format=cjs --platform=node | node"
   },
   "peerDependencies": {
-    "typescript": ">=5.0.0",
-    "preact": "^10.29.7"
+    "preact": "^10.29.7",
+    "typescript": ">=5.0.0"
   },
   "peerDependenciesMeta": {
     "typescript": {
@@ -157,7 +157,7 @@
     "nanotags": "^0.15.2",
     "newneostandard": "^0.14.1",
     "nightralph": "^0.0.56",
-    "preact": "10.29.7",
+    "preact": "^11.2.0",
     "preact-render-to-string": "^6.8.2",
     "size-limit": "^12.1.0",
     "tap-spec": "^5.0.0",
