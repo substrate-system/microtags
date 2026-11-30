@@ -1,6 +1,6 @@
 {
   "name": "microtags",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Web component helper",
   "type": "module",
   "exports": {
