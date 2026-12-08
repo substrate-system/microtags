@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## v0.2.0
+
+**Breaking release.** See
+[ADR-013](docs/adr/ADR-013-pluggable-signal-engine.md) and "Upgrading
+from 0.1" in the README.
+
+### Changed
+
+- Signals are read and written through `.value`. Callable signals are no
+  longer recognised: `ctx.props.x()` becomes `ctx.props.x.value`.
+- A function assigned to a prop accessor is stored as the value. Only a
+  signal is bound.
+- Create signals with `signals(lib)` from `microtags/signals/alien` or
+  `microtags/signals/preact`, not directly from `alien-signals`.
+
+### Added
+
+- `microtags/generic`, `microtags/generic/context` and
+  `microtags/generic/htm`, which run on a registered signal engine,
+  including Preact signals.
+- `microtags/signals/alien` and `microtags/signals/preact`.
+- `microtags/bundle` and `microtags/bundle/preact`: one minified file
+  per signal engine for pages with no build step.
+- `microtags/min/alien` and `microtags/min/preact`: minified builds of
+  `microtags/signals/alien` and `microtags/signals/preact`.
+- `toPreact` components take a signal for a declared prop.
+
+### Removed
+
+- The `peek` and `untracked` exports of `microtags`. Get them from
+  `signals(lib)`.
+- `microtags/min` and the per-entry minified files.
+
 ## [0.1.6](https://github.com/nichoth/microtags/compare/v0.1.5...v0.1.6)
 
 Add a bunch of comments, fix some types.

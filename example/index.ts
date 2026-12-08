@@ -1,5 +1,5 @@
-import { signal } from 'alien-signals'
 import { define } from '../src/index.js'
+import { signal } from './signals.js'
 import './count-button.js'
 import './copy-button.js'
 import './subscribe-form.js'
@@ -24,14 +24,14 @@ export const MyCounter = define('my-counter')
         copy: r.one(),  // the <copy-btn> element, via `data-ref="copy"`
     }))
     .setup(ctx => {
-        const count = signal(ctx.props.start())
+        const count = signal(ctx.props.start.value)
         // `ctx.refs` are expected to be HTML elements with a matching `data-ref`
         const display = ctx.refs.display
 
         // whenever `count` changes
         ctx.effect(() => {
-            display.textContent = `Count: ${count()}`
-            display.style.color = count() < 0 ? 'red' : 'inherit'
+            display.textContent = `Count: ${count.value}`
+            display.style.color = count.value < 0 ? 'red' : 'inherit'
         })
 
         // Reflect the live count onto the copy button's `value` attribute.
@@ -39,17 +39,17 @@ export const MyCounter = define('my-counter')
         // own signal, so it always copies the current count.
         ctx.effect(() => {
             const copy = ctx.refs.copy
-            copy.setAttribute('value', String(count()))
+            copy.setAttribute('value', String(count.value))
         })
 
         /**
          * Listen for clicks.
          */
         ctx.on(ctx.refs.inc, 'click', () => {
-            count(count() + 1)
+            count.value++
         })
 
         ctx.on(ctx.refs.dec, 'click', () => {
-            count(count() - 1)
+            count.value--
         })
     })

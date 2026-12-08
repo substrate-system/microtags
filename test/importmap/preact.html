@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>microtags import map test: preact</title>
+
+    <!--
+      One self-contained file: core, context, the render helpers, the
+      browser templater, the signal API and Preact signals. Served from the
+      repo root by test/importmap/run.ts.
+    -->
+    <script type="importmap">
+    {
+        "imports": {
+            "microtags/bundle/preact": "/dist/bundle/preact.min.js"
+        }
+    }
+    </script>
+</head>
+
+<body>
+    <imt-widget start="5">
+        <div data-ref="display"></div>
+    </imt-widget>
+
+    <script type="module">
+        import * as bundle from 'microtags/bundle/preact'
+        import { check } from './checks.js'
+
+        check(bundle)
+    </script>
+</body>
+</html>

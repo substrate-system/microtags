@@ -1,4 +1,5 @@
 import { define } from '../src/index.js'
+import { signal } from './engine.js'
 
 // The server/browser attribute parity contract. Each case renders the
 // same markup input with a templater and expects the same HTML. The SSR
@@ -102,6 +103,23 @@ export const parityCases:ParityCase[] = [
         name: 'host declared prop with & and <',
         input: html => html`<${Host} label=${'a&b<c'} />`,
         expected: '<parity-host label="a&amp;b&lt;c"></parity-host>',
+    },
+    {
+        name: 'signal in a child hole',
+        input: html => html`<p>${signal('a&b<c')}</p>`,
+        expected: '<p>a&amp;b&lt;c</p>',
+    },
+    {
+        name: 'signal in an attribute hole',
+        input: html => html`<p title=${signal('a&b"c')}></p>`,
+        expected: '<p title="a&amp;b&quot;c"></p>',
+    },
+    {
+        name: 'signal in a host attribute and declared prop',
+        input: html => html`<${Host}
+            label=${signal('a&b')} data-x=${signal('<')} />`,
+        expected: '<parity-host label="a&amp;b" ' +
+            'data-x="&lt;"></parity-host>',
     },
     {
         name: 'nested markup',

@@ -1,6 +1,7 @@
 import htm from 'htm'
 // Registers the server render support module, so `render` statics work.
 import './render-support.js'
+import { isSignal, read } from './brand.js'
 import type { MicrotagElementClass } from './builders.js'
 import type { PropDef } from './types.js'
 
@@ -93,8 +94,8 @@ const _CLOSE = '<!--]-->'
 
 // A signal or function in child position is evaluated once. Its result
 // did not pass through `html`, so plain strings are escaped here.
-function _region (f:() => unknown):string {
-    const v = f()
+function _region (f:unknown):string {
+    const v = read(f)
     const out = Array.isArray(v) ?
         _flatten(v.map(_trust)) :
         _flatten([_trust(v)])
@@ -113,8 +114,8 @@ function _flatten (
         if (c == null || c === false) continue
         if (Array.isArray(c)) {
             out += _flatten(c)
-        } else if (typeof c === 'function') {
-            out += _region(c as () => unknown)
+        } else if (typeof c === 'function' || isSignal(c)) {
+            out += _region(c)
         } else {
             out += String(c)
         }
@@ -125,7 +126,7 @@ function _flatten (
 // Evaluate a signal or function in a prop or attribute hole, and
 // unwrap an interpolated string, so attributes are escaped only once.
 function _val (v:unknown):unknown {
-    const r = typeof v === 'function' ? v() : v
+    const r = typeof v === 'function' || isSignal(v) ? read(v) : v
     return r instanceof _Escaped ? r._raw : r
 }
 
@@ -226,9 +227,9 @@ const _htm = htm.bind(h)
 /**
  * Tagged template for HTML. Interpolated strings are escaped; markup
  * from `html`, `h` or `raw` is inserted as-is. A microtags element
- * class used as a tag renders through its `render` static. A function
- * in a hole (such as a signal) is called once, and `on*` listener
- * props are dropped, since the server output is static.
+ * class used as a tag renders through its `render` static. A signal or
+ * function in a hole is read once, and `on*` listener props are
+ * dropped, since the server output is static.
  *
  * ```ts
  * html`<p class=${cls}>${text}</p>`
@@ -250,6 +251,8 @@ export function html (
         strings, ...escaped
     )
     if (_isMarkup(result)) return result
-    if (Array.isArray(result)) return new Markup(_flatten(result))
+    if (Array.isArray(result) || isSignal(result)) {
+        return new Markup(_flatten([result]))
+    }
     return new Markup(String(result ?? ''))
 }

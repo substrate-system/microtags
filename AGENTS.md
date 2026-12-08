@@ -18,9 +18,8 @@ Prototypes may live under `.scratch/`, but `npm run lint` lints
 `.scratch/**/*.ts` too, so keep them lint-clean. To measure a core
 change without touching `src/`, copy the repo to a temp dir (symlink
 `node_modules`), overlay the changed files, build with the
-`build-esm:min` flags and run `npx size-limit` there with its own
-`.size-limit.js`. See
-`.scratch/hydration-dx-fixes/prototype-12/measure.sh`.
+`build-esm` flags and run `npx size-limit` there with its own
+`.size-limit.js`.
 
 ### Triage labels
 
@@ -95,6 +94,85 @@ for the port to free and retry rather than killing the other run.
 tapzero's `t.throws` returns a Promise, so a sync test asserting a
 throw should use `try`/`catch` and `t.ok`.
 
+Suites and fixtures get signals from `test/engine.ts`, never from
+`alien-signals`, and read and write them through `.value`, so that the
+same bodies can run on another signal engine. Keep effect callbacks
+braced: alien-signals calls a truthy return value as a cleanup.
+
+### Signal shape (`src/brand.ts`, `src/reactivity.ts`, ADR-013)
+
+`src/brand.ts` is engine-free: `isSignal` (either the
+`microtags.signal` or `preact-signals` brand), `read` (signal or
+function) and `brandSignal`. The server templater and
+`src/signals/*` import it directly and must not import
+`reactivity.ts`, which imports alien-signals. Core, context and the
+browser templater go through `reactivity.ts`. `signals(lib)` in
+`src/signals/alien.ts` uses only the `lib` it is given (type-only
+import of alien-signals).
+
+Signals are `.value` objects only (`Signal<T>`, `ReadonlySignal<T>`);
+nothing microtags hands out is callable. The alien-signals callables
+are internal: core wraps them with `asSignal` (`Callable<T>` in
+`reactivity.ts`) before user code sees them. The shapes are structural,
+so a Preact signal fits without casts, and `Serialized<T>` unwraps any
+property of that shape while leaving functions alone. The core entry
+exports no `peek` or `untracked`; they come from `signals(lib)`.
+A plain function is only ever a thunk (templater holes, `ctx.bind`
+source), never a signal. A thunk in a component's declared-prop hole is
+bound like a signal, through `thunkSignal` (`brand` and `value` only,
+which is all a host reads); `asSignal` there costs the templater bundle
+about 50 B more. Code that accepts either uses `read`; writes go
+to `.value`. In the browser templater a signal in a child hole becomes a
+thunk in `_items`, so `_create`, `_patch` and `_adopt` only see
+functions; `_str` and `_bindEl` need their own check (`_live`).
+
+### Signal engine registry (`src/engine.ts`, ADR-013)
+
+`microtags/generic`, `/generic/context` and `/generic/htm` are the same
+sources as the default entries with `reactivity.js` swapped for
+`src/reactivity.generic.ts` by `scripts/generic.ts` (`npm run generic --
+cjs|esm|bundle|test`, called by the build scripts; `bundle` builds only
+`microtags/bundle/preact`). The two
+reactivity modules must export everything core, context and the browser
+templater import. A new default entry that uses reactivity needs a
+generic twin in `entries`, `exports` and `test/bundles.ts` `GENERIC`,
+and a `PACKAGE` row if the browser suite imports it by package name.
+The server side of `generic/htm` is plain `dist/htm.js`.
+
+The engine lives in a record under `Symbol.for('microtags.engine')`,
+a contract between package copies. A default entry writes `{}` (it costs
+bytes, so keep it that small) and `signals(lib)` fills `ops`. Generic
+entries throw until `ops` is set, and components upgrade as soon as
+they are defined, so an app must call `signals(lib)` in a module
+imported before its component modules (ESM hoists imports).
+
+`npm run test:generic` runs the browser suite on the generic reactivity,
+from source; `test/engine.ts` is what registers the engine there.
+`npm run test:registry` (needs `dist/`) runs each registry case as a
+fixture in its own process, since the registry is page-wide.
+
+A Preact record is marked with `preact: lib.effect` (the graph's
+identity; `@preact/signals` and `-core` share it). An unmarked record is
+alien-signals, and each `signals()` throws on the other kind. A default
+entry throws at load when the record is already marked Preact, so both
+orders are caught; a registry fixture for the load-after order must use
+a dynamic `import()`, since static imports are hoisted. `signals(alien)`
+also compares `lib.effect` with the registered one and throws for a
+second copy. A default entry records no identity for its own copy, so
+that pairing is not checked. `src/signals/preact.ts` adds the effect
+ownership Preact lacks.
+The owner lives in the registered `ops`, so `signals()` must return
+`effect` and `untracked` from the record, never new ones. `untracked`
+also clears the owner, which keeps a host's setup effects out of the
+region that inserted it. Preact holds writes made inside an effect until
+that run ends; alien-signals does not.
+
+`npm run test:preact` is the browser suite on `@preact/signals`: the
+`preact` mode of `scripts/generic.ts` swaps `test/engine.ts` and
+`example-hydration/signals.ts` for `test/engine.preact.ts`, and fails if
+alien-signals is in the bundle. A new module that calls
+`signals(alien)` and is imported by the suite needs the same swap.
+
 ### HTML templater (`src/htm.ts`)
 
 `html`, `h`, and `raw` are exported from `microtags/htm`. The `html`
@@ -106,8 +184,7 @@ double-escaped. `Markup` is not a string: callers that need HTML (e.g.
 `string | Markup`; the static `render` still returns a string.
 `builders.ts` imports `Markup` as a type only, so core stays htm-free.
 
-On the server, any function in a hole (signals are callable) is
-evaluated once; in child position its output is wrapped in
+On the server, a signal or function in a hole is read once; in child position its output is wrapped in
 `<!--[-->`/`<!--]-->` and plain strings it returns are escaped there,
 since they never passed through `html`. Non-empty component children
 are wrapped in `<!--[c-->`/`<!--]-->` (a distinct opener, so a region
@@ -137,15 +214,39 @@ Attribute holes are unwrapped from `_Escaped` (in `_val`) and escaped
 once; non-prop host attributes follow the browser's boolean rules.
 Add a case there when changing how either templater writes attributes.
 
-When adding the `html` entry to the build, update all three esbuild
-scripts (`build-cjs`, `build-esm`, `build-esm:min`) in package.json.
-The `.size-limit.js` file needs a second entry for `dist/htm.min.js`.
+A new browser entry goes in `build-cjs` and `build-esm` in package.json,
+and `.size-limit.js` measures its `dist/*.js`.
+
+### No-build bundles (`src/bundle/`, ADR-013)
+
+`microtags/bundle` and `microtags/bundle/preact` are one minified file
+per engine, so a page has one copy of it. Their entries,
+`src/bundle/index.ts` and `src/bundle/preact.ts`, re-export core,
+context, render and the browser templater, and call `signals()` with
+named imports of the library (a namespace import would keep unused
+library code). A new public browser export from one of those modules
+reaches both automatically; a new module must be added to both
+entries. `build:bundle` builds the alien one with the esbuild CLI and
+the Preact one with `scripts/generic.ts bundle`, which applies the
+reactivity swap. tsc writes their `.d.ts` with the other declarations.
+Never inline entry source in package.json scripts.
+
+`microtags/min/alien` and `microtags/min/preact` (`build:min`) are
+minified builds of `src/signals/*.ts` alone; their types are
+`dist/signals/*.d.ts`. Neither may inline a signals library. `npm run
+test:importmap` (needs `dist/` and Playwright's chromium; not in the
+gate) loads each bundle on its own page and runs `checks.js` on both.
+Only those checks exercise an entry's own `signals()` wiring (the
+suites build from `src/index.ts`), so they cover the whole returned API,
+`batch`, `untracked` and effect ownership included. `npm run generic
+-- bundle` rebuilds just the Preact bundle, for a quick mutant check.
+`test/bundles.ts` fails on any other `*.min.js` in `dist/`.
 
 ### Browser templater (`src/htm.browser.ts`)
 
 Selected for `microtags/htm` by the `browser` export condition (listed
-first in `exports["./htm"]`). It is built by the same three browser
-scripts as `src/htm.ts` and has its own `.size-limit.js` entry. Its
+first in `exports["./htm"]`). It is built by the same scripts as
+`src/htm.ts` and has its own `.size-limit.js` entry. Its
 `html` returns a `Markup` holding a node description (or `raw` HTML);
 `String(m)` still serializes to static HTML, so kept components'
 render functions work in the browser. `mount` creates nodes inside an
@@ -250,7 +351,11 @@ When `transform` keeps any define-chain render link it appends
 `import 'microtags/render-support'` (after cascade, skipped if the
 source already imports it), so line numbers never shift. Any config
 that aliases `microtags` to source must alias that subpath too (the
-example's Vite config does). To check what a bundle contains, use
+example's Vite config does). The transform only sees `define` from bare
+`microtags`, so a `microtags/generic` component gets no such import: a
+client-only render of one (e.g. `toPreact` `render`) needs it by hand.
+The browser suite cannot catch a missing one, since `test/index.ts`
+imports the server templater, which registers render support. To check what a bundle contains, use
 esbuild's `metafile.inputs` with an `onResolve` plugin mapping the
 package to `src/` (see `test/plugins.ts`), not minified names.
 Scripts outside the bundlers must load `dist/esbuild.cjs`: plain Node
@@ -354,6 +459,15 @@ the built listener with `PORT=0` and reads the URL from stdout. ESLint
 lints `example-hydration/build/` if it exists; delete it before
 `npm run lint`.
 
+Both examples create signals from their own `signals.ts`, the only
+module there that imports `alien-signals` (to pass it to
+`signals(lib)`), and read and write them through `.value`.
+`example-hydration` imports `microtags/signals/alien`, which its Vite
+config aliases to source. `example/` imports `../src/signals/alien.js`:
+the root Vite config's `microtags` alias would swallow the subpath.
+`example/` has no automated tests, so check a change there in a browser
+(`npm start`).
+
 `example-hydration/state.ts` is shared by both sides and imports types
 from `microtags`. Every response carries the serialized state as a JSON
 script (`STATE_ID` in `server/scaffold.ts`) at `STATE_MARKER`, which
@@ -415,6 +529,11 @@ test:preact-ssr` compares parsed host tags, not bytes, and
 `preact-render-to-string` already prints a `''` attribute bare, so the
 `'' -> true` mapping is not observable there. The `preact` dev
 dependency is pinned exactly; bump it deliberately.
+`preact-render-to-string` 6.8.3 and later drop every vnode prop whose
+name starts with `on`, whatever its value, so a declared prop named
+`on*` is missing from `toPreact` SSR output. Fixtures must not name
+props `on*`. The repo has no lockfile, so a fresh install can pick up
+such a renderer change.
 
 `src/preact.browser.ts` is selected by the `browser` condition (listed
 first in `exports["./preact"]`). It passes declared props and
@@ -424,8 +543,7 @@ and a per-instance (`useRef`) `dangerouslySetInnerHTML` whose
 fires. Preact never reads `__html` while hydrating, so it is read
 before commit only on a client-only mount, so the host is already
 filled when it connects and core's empty-host render (ADR-011) skips it.
-Its `build-esm:min` entry relies on `--external:preact` (that flag
-applies to every min entry, and covers `preact/hooks`) and its size
+Its size
 entry uses `ignore: ['preact']`. Because the root
 typecheck sets the `browser` condition, `'microtags/preact'` in
 `test/types.ts` is the browser build; compare it with
@@ -433,8 +551,23 @@ typecheck sets the `browser` condition, `'microtags/preact'` in
 so never compare a dist type with a src one). Browser tests live in
 `test/preact-browser.ts` (imported by `test/index.ts`); its fixture
 must not render markup in setup, so client-only tests prove the
-adapter supplies it (refs are collected before setup). htm needs void tags self-closed
+adapter supplies it (refs are collected before setup).
+A declared prop takes a value or a signal of it. Both builds pass
+`propValues(own)` to `renderParts`, so a render function never sees a
+signal. The browser build never puts a signal itself in the host's vnode
+props: `@preact/signals` hooks Preact's diff and replaces its own
+signals on DOM elements with plain values, which unbinds the prop. It
+passes a cached stand-in (`hide`) instead. `npm run test:preact` is
+where that hook is active (its bootstrap imports `@preact/signals`).
+htm needs void tags self-closed
 (`<input />`) or the render static emits `input[object Object]`.
+Preact assigns a function-valued prop itself even while hydrating, but
+takes an `on*` name for an event listener, so a test of the adapter's
+own assignment of a function needs such a name.
+Size entries measure the split ESM build, whose chunk layout depends on
+the whole entry list: compare two commits by running each one's own
+`build-esm` command, not a subset of it.
+
 `npm run test:bundles` (`test/bundles.ts`, needs `dist/`) holds the
 `MARKERS` table: fixed strings that must not appear in listed built
 files, each first found in a control (else "stale"). Entries are read
@@ -476,11 +609,12 @@ nothing.
 
 Each declared prop gets an accessor on the element prototype. Setup's
 `ctx.props.<name>` is a wrapper that reads a bound external signal when
-one is assigned, else the host's own signal. Any function assigned to the
-accessor is treated as a signal, so a `p.prop()` holding a function value
-cannot be set through the accessor. While bound, attribute changes are
-ignored and calling the setup prop signal with a value throws (the
-component must emit an event instead); unbound props stay writable. Properties set before upgrade are own properties that shadow
+one is assigned, else the host's own signal. Only a branded signal
+(`isSignal`) assigned to the accessor is bound; anything else,
+functions included, is stored as the value. While bound, attribute
+changes are ignored and writing `.value` on the setup prop signal throws
+(the component must emit an event instead); unbound props stay
+writable. Properties set before upgrade are own properties that shadow
 the accessor; the constructor deletes and re-assigns them. Type side:
 `MicrotagHost<Props>` in `builders.ts` is the instance type of
 `MicrotagElementClass`, and the accessors are typed as the prop value

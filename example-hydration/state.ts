@@ -1,5 +1,5 @@
 import type { Serialized, Signal } from 'microtags'
-import { signal } from 'alien-signals'
+import { signal } from './signals.js'
 
 export interface AppState {
     route:Signal<string>;
@@ -31,37 +31,39 @@ export function State (input:Partial<Serialized<AppState>> = {}):AppState {
 }
 
 State.increase = function (state:AppState):void {
-    state.count(state.count() + 1)
+    state.count.value++
 }
 
 State.decrease = function (state:AppState):void {
-    state.count(state.count() - 1)
+    state.count.value--
 }
 
 State.openNotice = function (state:AppState):void {
-    state.noticeOpen(true)
+    state.noticeOpen.value = true
 }
 
 State.dismissNotice = function (state:AppState):void {
-    state.noticeOpen(false)
+    state.noticeOpen.value = false
 }
 
 State.addLabel = function (state:AppState, label:string):void {
-    state.labels([...state.labels(), label])
+    state.labels.value = [...state.labels.value, label]
 }
 
 State.removeLabel = function (state:AppState, label:string):void {
-    state.labels(state.labels().filter(l => l !== label))
+    state.labels.value = state.labels.value.filter(l => {
+        return l !== label
+    })
 }
 
 /** The plain JSON form of the state. */
 export function serialize (state:AppState):Serialized<AppState> {
     return {
-        route: state.route(),
-        count: state.count(),
-        noticeOpen: state.noticeOpen(),
-        labels: state.labels(),
-        heading: state.heading(),
-        badgeLabel: state.badgeLabel(),
+        route: state.route.value,
+        count: state.count.value,
+        noticeOpen: state.noticeOpen.value,
+        labels: state.labels.value,
+        heading: state.heading.value,
+        badgeLabel: state.badgeLabel.value,
     }
 }

@@ -1,6 +1,7 @@
 import { test } from '@substrate-system/tapzero'
 import { h } from 'preact'
 import { renderToString } from 'preact-render-to-string'
+import { signal } from '@preact/signals-core'
 import { define } from '../src/index.js'
 import { html } from '../src/htm.js'
 import { toPreact } from '../src/preact.js'
@@ -65,7 +66,7 @@ const El = define('preact-ssr-el')
     .withProps(p => ({
         n: p.number(),
         s: p.string(),
-        on: p.boolean(),
+        lit: p.boolean(),
         off: p.boolean(),
         j: p.json<{ a:string }>(),
         internal: p.prop(7),
@@ -79,7 +80,7 @@ const El = define('preact-ssr-el')
 const props = {
     n: 3,
     s: 'a"b<c & d',
-    on: true,
+    lit: true,
     off: false,
     j: { a: '<&>"\'' },
     internal: 9,
@@ -99,12 +100,12 @@ test('toPreact: a true boolean is bare, false and null are absent', t => {
     const C = toPreact(El)
     const out = renderToString(h(C, {
         n: 1,
-        on: true,
+        lit: true,
         off: false,
         s: null as unknown as string,
     }))
     const { attrs } = parseHost(out)
-    t.ok(/<preact-ssr-el[^>]*\son[\s>]/.test(out) && !/\son=/.test(out),
+    t.ok(/<preact-ssr-el[^>]*\slit[\s>]/.test(out) && !/\slit=/.test(out),
         'the true boolean is a bare attribute')
     t.ok(!('off' in attrs), 'the false boolean is absent')
     t.ok(!('s' in attrs), 'the null prop is absent')
@@ -153,4 +154,22 @@ test('toPreact: children throw naming the tag', t => {
         h(C as any, { n: 1 }, h('span', null, 'kid'))
     ))
     t.ok(msg.includes('preact-ssr-el'), 'the error names the tag')
+})
+
+test('preact ssr: a signal prop renders as its value', t => {
+    const SignalEl = define('preact-ssr-signal')
+        .withProps(p => ({
+            hidden: p.boolean(),
+            rows: p.json<string[]>(),
+        }))
+        .render(({ props }) => html`<b>${props.rows!.join('+')}</b>`)
+        .setup(() => {})
+    const C = toPreact(SignalEl)
+    t.equal(
+        renderToString(h(C, {
+            hidden: signal(false),
+            rows: signal(['a', 'b']),
+        })),
+        renderToString(h(C, { hidden: false, rows: ['a', 'b'] }))
+    )
 })

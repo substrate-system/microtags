@@ -1,13 +1,18 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 
 /**
- * A callable alien-signals signal.
- * Call with no args to read (and subscribe in an effect).
- * Call with a value to write.
+ * A writable signal, read and written through `.value`. Preact signals
+ * fit this shape, as do those made by `signals(lib).signal`.
  */
 export type Signal<T> = {
-    ():T
-    (value:T):void
+    value:T
+    peek():T
+}
+
+/** A read-only signal read through `.value`, such as a computed. */
+export type ReadonlySignal<T> = {
+    readonly value:T
+    peek():T
 }
 
 /**
@@ -16,7 +21,7 @@ export type Signal<T> = {
  * to describe the plain data form of a state object.
  */
 export type Serialized<T> = {
-    [K in keyof T]:T[K] extends Signal<infer V> ? V : T[K]
+    [K in keyof T]:T[K] extends ReadonlySignal<infer V> ? V : T[K]
 }
 
 /** Converts a raw attribute string (or null) to T. */
@@ -52,7 +57,7 @@ export type PropType<D> =
                 ? T
                 : never
 
-/** Map a record of PropDefs to a record of callable Signals. */
+/** Map a record of PropDefs to a record of signals. */
 export type PropsSignals<Defs extends Record<string, PropDef>> = {
     [K in keyof Defs]: Signal<PropType<Defs[K]>>
 }
@@ -143,7 +148,7 @@ export interface SetupContext<
     /** The host custom element. */
     host:HTMLElement
 
-    /** Callable signals for each declared prop. */
+    /** A signal for each declared prop. */
     props:PropsSignals<Props>
 
     /** Resolved DOM refs keyed by name. */
@@ -156,7 +161,7 @@ export interface SetupContext<
      * Read a signal's current value without creating a subscription,
      * even when called inside a ctx.effect.
      */
-    peek<T>(sig:Signal<T>):T
+    peek<T>(sig:ReadonlySignal<T>):T
 
     /**
      * Add a DOM event listener that is auto-removed on disconnect.
@@ -213,7 +218,7 @@ export interface SetupContext<
      * with options and omit `event`.
      */
     bind<T>(
-        signal:Signal<T>,
+        signal:Signal<T>|ReadonlySignal<T>|(() => T),
         element:Element,
         options?:BindOptions
     ):void

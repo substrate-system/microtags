@@ -1,6 +1,6 @@
-import { signal } from 'alien-signals'
 import { define } from '../src/index.js'
 import { createContext, provide } from '../src/context.js'
+import { signal } from './signals.js'
 
 // One context token, shared by the provider and its consumers.
 // createContext takes no name; identity is the symbol it holds.
@@ -23,21 +23,23 @@ export const ThemeProvider = define('theme-provider')
         toggle: r.one(':scope > button'),  // this provider's own toggle
     }))
     .setup(ctx => {
-        const theme = signal(ctx.props.theme() || 'light')
+        const theme = signal(ctx.props.theme.value || 'light')
 
         // Seed the shared signal; the returned cleanup removes this host's
         // entry on disconnect.
-        const rmContext = provide(ctx.host, ThemeToken, theme())
+        const rmContext = provide(ctx.host, ThemeToken, theme.value)
         ctx.onCleanup(rmContext)
 
         // Re-provide on change. provide() updates the existing signal in
         // place, so consumers reading this value re-run.
         ctx.effect(() => {
-            provide(ctx.host, ThemeToken, theme())
+            provide(ctx.host, ThemeToken, theme.value)
         })
 
         ctx.on(ctx.refs.toggle, 'click', () => {
-            theme(theme() === 'light' ? 'dark' : 'light')
+            theme.value = theme.value === 'light' ?
+                'dark' :
+                'light'
         })
     })
 

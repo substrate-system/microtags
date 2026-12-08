@@ -40,24 +40,36 @@ interface Marker {
     checked:string[];
 }
 
-const BROWSER_ADAPTER = [
-    ...withChunks('preact.browser.js'),
-    ...withChunks('preact.browser.min.js'),
-]
+const BROWSER_ADAPTER = withChunks('preact.browser.js')
+
+// the only minified files: for no-build pages, one bundle per signal
+// engine, and each `signals()` module on its own
+const BUNDLE = ['bundle/index.min.js', 'bundle/preact.min.js']
+const MIN = ['min/alien.min.js', 'min/preact.min.js']
+const [BUNDLE_ALIEN, BUNDLE_PREACT] = BUNDLE.map(f => path.join(DIST, f))
+const MIN_SIGNALS = MIN.map(f => path.join(DIST, f))
 
 const NON_ADAPTER_ENTRIES = [
     'index.js',
-    'index.min.js',
+    ...BUNDLE,
+    ...MIN,
     'render.js',
     'context.js',
     'util.js',
     'htm.js',
     'htm.browser.js',
     'render-support.js',
+    'signals/alien.js',
+    'signals/preact.js',
+    'generic/index.js',
+    'generic/context.js',
+    'generic/htm.browser.js',
     'build.js',
     'esbuild.js',
     'vite.js',
 ]
+
+const GENERIC = ['index', 'context', 'htm.browser'].map(n => `generic/${n}`)
 
 const MARKERS:Marker[] = [
     {
@@ -85,7 +97,53 @@ const MARKERS:Marker[] = [
         control: withChunks('preact.js'),
         checked: [...new Set(NON_ADAPTER_ENTRIES.flatMap(withChunks))],
     },
+    {
+        // the unminified builds leave dependencies external
+        name: 'alien-signals import',
+        marker: '"alien-signals"',
+        control: [...withChunks('index.js'), path.join(DIST, 'index.cjs')],
+        checked: [...new Set(GENERIC.flatMap(n => [
+            ...withChunks(`${n}.js`),
+            path.join(DIST, `${n}.cjs`),
+        ]))],
+    },
+    {
+        // the bundles inline it; `--keep-names` keeps this name
+        name: 'inlined alien-signals',
+        marker: '"createReactiveSystem"',
+        control: [BUNDLE_ALIEN],
+        checked: [BUNDLE_PREACT, ...MIN_SIGNALS],
+    },
+    {
+        // an error message of the signals library, kept by minifying
+        name: 'inlined Preact signals',
+        marker: 'Cycle detected',
+        control: [BUNDLE_PREACT],
+        checked: [BUNDLE_ALIEN, ...MIN_SIGNALS, ...new Set(GENERIC.flatMap(n => [
+            ...withChunks(`${n}.js`),
+            path.join(DIST, `${n}.cjs`),
+        ]))],
+    },
 ]
+
+test('the only published min files are the engine bundles', t => {
+    const found = (fs.readdirSync(DIST, { recursive: true }) as string[])
+        .filter(f => f.endsWith('.min.js'))
+        .sort()
+    t.deepEqual(found, [...BUNDLE, ...MIN],
+        'no per-entry min files in dist')
+
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+    const exported = Object.keys(pkg.exports).filter(k => {
+        return /^\.\/(min|bundle)/.test(k)
+    })
+    t.deepEqual(exported.sort(), [
+        './bundle',
+        './bundle/preact',
+        './min/alien',
+        './min/preact',
+    ], 'each is exported, and `./min` is not')
+})
 
 test('the bundle scan follows chunks', t => {
     const files = withChunks('preact.browser.js')

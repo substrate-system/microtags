@@ -25,5 +25,5 @@ export function Layout (state:AppState, page:Markup):Markup {
 }
 
 function current (state:AppState, route:string):'page'|false {
-    return state.route() === route ? 'page' : false
+    return state.route.value === route ? 'page' : false
 }

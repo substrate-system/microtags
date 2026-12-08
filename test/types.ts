@@ -1,5 +1,6 @@
 import { define } from '../src/index.js'
 import { refsDSL } from '../src/builders.js'
+import type { resolveContextSignal } from '../src/context.js'
 import { html, type Markup } from '../src/htm.js'
 import type {
     RefsMap,
@@ -8,13 +9,27 @@ import type {
     TypedEvent,
 } from '../src/types.js'
 import type {
-    Signal as PublicSignal,
     Serialized as PublicSerialized,
+    Signal as PublicSignal,
+    ReadonlySignal as PublicReadonlySignal,
     RenderParts as PublicRenderParts,
     FormLifecycleHandlers as PublicFormLifecycleHandlers,
 } from 'microtags'
 import { bindProp } from 'microtags'
-import { signal, computed } from 'alien-signals'
+import type * as core from 'microtags'
+import type { signals as publicSignals } from 'microtags/signals/alien'
+import type {
+    Signal as PreactSignal,
+    ReadonlySignal as PreactReadonlySignal,
+} from '@preact/signals-core'
+import type {
+    Signal as AppSignal,
+    ReadonlySignal as AppReadonlySignal,
+} from '@preact/signals'
+import { signal, computed } from './engine.js'
+import type { signals as preactSignals } from 'microtags/signals/preact'
+import type * as preactCore from '@preact/signals-core'
+import type * as preactFull from '@preact/signals'
 import { toPreact } from 'microtags/preact'
 import type { toPreact as serverToPreact } from '../src/preact.js'
 import type { toPreact as browserToPreact } from '../src/preact.browser.js'
@@ -194,8 +209,23 @@ bindProp(_accessorHost, 'label', computed(() => 'x'))
 bindProp(_accessorHost, 'count', signal('1'))
 // @ts-expect-error: a number computed for a string prop
 bindProp(_accessorHost, 'label', computed(() => 1))
+// @ts-expect-error: a getter is not a signal, so it would not bind
+bindProp(_accessorHost, 'count', () => 1)
 // @ts-expect-error: only declared props, not HTMLElement properties
 bindProp(_accessorHost, 'id', signal('x'))
+
+// `microtags/signals/alien` is a public subpath that hands out the
+// public signal type.
+type _publicSignal = Expect<Equal<
+    ReturnType<ReturnType<typeof publicSignals>['signal']>,
+    PublicSignal<unknown>
+>>
+
+// Untracked reads come from the signal API, not the core entry.
+type _noCorePeek = Expect<Equal<
+    Extract<keyof typeof core, 'peek'|'untracked'>,
+    never
+>>
 
 // Signal and Serialized are public types on the core entry.
 type _serializedPublic = Expect<Equal<
@@ -205,20 +235,59 @@ type _serializedPublic = Expect<Equal<
 
 // Serialized unwraps each signal property to its value type.
 type _serializedUnwrap = Expect<Equal<
-    PublicSerialized<{ a:PublicSignal<number>; b:PublicSignal<string[]> }>,
+    PublicSerialized<{
+        a:PublicSignal<number>;
+        b:PublicSignal<string[]>;
+    }>,
     { a:number; b:string[] }
 >>
 
-// Non-signal properties pass through Serialized unchanged.
+// Non-signal properties, functions included, pass through unchanged.
 type _serializedPassThrough = Expect<Equal<
     PublicSerialized<{
         a:PublicSignal<number>;
         n:number;
         tags:string[];
         meta:{ id:string }|null;
+        format:() => string;
     }>,
-    { a:number; n:number; tags:string[]; meta:{ id:string }|null }
+    {
+        a:number;
+        n:number;
+        tags:string[];
+        meta:{ id:string }|null;
+        format:() => string;
+    }
 >>
+
+// A Preact signal fits the public shapes as it is.
+declare const _preactSignal:PreactSignal<number>
+expectAssignable<PublicSignal<number>>(_preactSignal)
+expectAssignable<PublicReadonlySignal<number>>(_preactSignal)
+bindProp(_accessorHost, 'count', _preactSignal)
+declare const _preactStringSignal:PreactSignal<string>
+// @ts-expect-error: a Preact string signal for a number prop
+bindProp(_accessorHost, 'count', _preactStringSignal)
+
+// A state object holding signals from `@preact/signals` serializes to
+// its plain values.
+declare const _preactState:{
+    count:AppSignal<number>;
+    tags:AppSignal<string[]>;
+    total:AppReadonlySignal<number>;
+    route:string;
+}
+type _serializedPreact = Expect<Equal<
+    PublicSerialized<typeof _preactState>,
+    { count:number; tags:string[]; total:number; route:string }
+>>
+
+// A read-only signal, such as a computed, cannot be written.
+declare const _readonlySignal:PublicReadonlySignal<number>
+// @ts-expect-error: `.value` is read-only
+_readonlySignal.value = 1
+// @ts-expect-error: a computed cannot be written
+computed(() => 1).value = 2
 
 // The unwrap is shallow: signals nested inside a property are kept.
 type _serializedShallow = Expect<Equal<
@@ -231,6 +300,29 @@ type _serializedShallow = Expect<Equal<
         plain:{ inner:PublicSignal<string> };
     }
 >>
+
+// Serialized unwraps read-only signals too.
+type _serializedReadonly = Expect<Equal<
+    PublicSerialized<{ b:PublicReadonlySignal<string>; n:number }>,
+    { b:string; n:number }
+>>
+
+// Prop signals are `.value` objects, not callables.
+define('mt-props-not-callable')
+    .withProps(p => ({ count: p.number() }))
+    .setup(ctx => {
+        expectAssignable<number>(ctx.props.count.peek())
+        // @ts-expect-error: a prop signal cannot be called
+        ctx.props.count()
+    })
+
+// Provided context signals are not callable either.
+declare const _ctxSignal:NonNullable<ReturnType<
+    typeof resolveContextSignal<string>
+>>
+expectAssignable<string>(_ctxSignal.value)
+// @ts-expect-error: a context signal cannot be called
+_ctxSignal()
 
 // formAssociated: ctx.internals is ElementInternals after opt-in.
 define('mt-fa-types')
@@ -251,7 +343,7 @@ define('mt-fa-compose-types')
     .formAssociated()
     .setup(ctx => {
         expectAssignable<ElementInternals>(ctx.internals)
-        expectAssignable<number>(ctx.props.count())
+        expectAssignable<number>(ctx.props.count.value)
         expectAssignable<HTMLElement>(ctx.refs.out)
     })
 
@@ -298,13 +390,26 @@ export const _preactOk:PreactCProps = {
     'aria-label': 'l',
     'data-x': 1,
 }
-type _preactCount = Expect<Equal<PreactCProps['count'], number | undefined>>
+type _preactCount = Expect<Equal<
+    PreactCProps['count'],
+    number | PublicReadonlySignal<number> | undefined
+>>
 
-// @ts-expect-error an undeclared prop
+// A declared prop also takes a Preact signal or computed of its type.
+declare const _preactString:PreactSignal<string>
+declare const _preactComputed:PreactReadonlySignal<string>
+export const _preactSignalProps:PreactCProps = {
+    count: _preactSignal,
+    label: _preactComputed,
+}
+
+// @ts-expect-error fixture
+export const _preactWrongSignal:PreactCProps = { count: _preactString }
+// @ts-expect-error fixture
 export const _preactUndeclared:PreactCProps = { nope: 1 }
-// @ts-expect-error a wrongly typed prop
+// @ts-expect-error fixture
 export const _preactWrongType:PreactCProps = { count: 'one' }
-// @ts-expect-error children
+// @ts-expect-error fixture
 export const _preactChildren:PreactCProps = { children: 'kid' }
 
 // The browser build of microtags/preact has the same type as the
@@ -318,3 +423,17 @@ type _preactPublicEqual = Expect<Equal<
     typeof toPreact,
     typeof distServerToPreact
 >>
+
+// `signals(lib)` accepts either Preact package, and its signals are
+// microtags signals
+type PreactLib = Parameters<typeof preactSignals>[0]
+export type _PreactCoreLib = Expect<
+    typeof preactCore extends PreactLib ? true : false
+>
+export type _PreactFullLib = Expect<
+    typeof preactFull extends PreactLib ? true : false
+>
+export type _PreactApiSignal = Expect<
+    ReturnType<ReturnType<typeof preactSignals>['signal']> extends
+    core.Signal<unknown> ? true : false
+>

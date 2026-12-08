@@ -8,7 +8,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from '@substrate-system/tapzero'
-import { signal, effect } from 'alien-signals'
+import { signal, effect } from './engine.js'
 import { define } from '../src/index.js'
 import { transform } from '../src/build.js'
 import {
@@ -42,8 +42,8 @@ test('define().setup() works without a DOM', t => {
         .withProps(p => ({ start: p.number() }))
         .withRefs(r => ({ display: r.one(), inc: r.one() }))
         .setup(ctx => {
-            const count = signal(ctx.props.start())
-            effect(() => { count() })  // track the signal
+            const count = signal(ctx.props.start.value)
+            effect(() => { String(count.value) })  // track the signal
         })
 
     t.ok(El, 'defining a component returns the element class')
@@ -443,7 +443,8 @@ test('render: a declared prop wins over an extra attr of its name', t => {
 
 // html templater SSR tests (no DOM)
 import { html, h, raw, Markup } from '../src/htm.js'
-import { parityCases, stripMarkers } from './parity.js'
+import { parityCases, stripMarkers, ParityHost } from './parity.js'
+import { signal as preactSignal } from '@preact/signals-core'
 
 // Render parts: the same render as `render`, split into tag, serialized
 // (unescaped) host attributes and inner HTML.
@@ -869,6 +870,54 @@ test('parity table: server output matches the expected HTML', t => {
         )
     }
 })
+
+// -- `.value` signals in server holes --
+
+// Both brands: microtags' own, and Preact's
+const _brands = [
+    ['microtags signal', signal],
+    ['preact signal', preactSignal],
+] as const
+
+for (const [brand, make] of _brands) {
+    test(`html SSR: ${brand} in holes renders its value once`, t => {
+        const s = make('a<"&')
+        t.equal(
+            String(html`<p title=${s}>${s}</p>`),
+            '<p title="a&lt;&quot;&amp;">' +
+                '<!--[-->a&lt;&quot;&amp;<!--]--></p>'
+        )
+        t.equal(
+            String(html`${s}`),
+            '<!--[-->a&lt;&quot;&amp;<!--]-->',
+            'a template that is only a signal'
+        )
+        t.equal(
+            String(html`<ul>${() => [s]}</ul>`),
+            '<ul><!--[--><!--[-->a&lt;&quot;&amp;<!--]--><!--]--></ul>',
+            'a signal returned by a thunk'
+        )
+    })
+
+    test(`html SSR: ${brand} as component prop and attribute`, t => {
+        t.equal(
+            String(html`<${ParityHost}
+                label=${make('a&b')} data-x=${make('c&d')} />`),
+            '<parity-host label="a&amp;b" data-x="c&amp;d"></parity-host>'
+        )
+    })
+
+    test(`html SSR: ${brand} holding false or markup`, t => {
+        t.equal(
+            String(html`<p hidden=${make(false)} open=${make(true)}></p>`),
+            '<p open></p>'
+        )
+        t.equal(
+            String(html`<p>${make(html`<b>x</b>`)}</p>`),
+            '<p><!--[--><b>x</b><!--]--></p>'
+        )
+    })
+}
 
 // -- form-associated: server render --
 

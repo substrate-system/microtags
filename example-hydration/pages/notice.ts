@@ -8,7 +8,7 @@ export function NoticePage (state:AppState):Markup {
         <button id="show-notice" onclick=${() => State.openNotice(state)}>
             Show notice
         </button>
-        ${() => (state.noticeOpen() ?
+        ${() => (state.noticeOpen.value ?
             html`<${Notice}
                 message="This notice was rendered on the client"
                 ondismiss=${() => State.dismissNotice(state)}

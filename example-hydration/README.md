@@ -98,6 +98,10 @@ stays on the server: every link is a full page load.
   layout and page. `<!--microtags:state-->`, before the module script,
   is replaced with the state script. Nothing writes to this file.
 - `state.ts` -- the shared app state, described [above](#state).
+- `signals.ts` -- the signal API, shared by both sides. It calls
+  `signals(alien)` from `microtags/signals/alien`, so the rest of the
+  example creates signals from here and reads and writes them through
+  `.value`.
 - `vite.config.ts` -- this example's own Vite config: aliases, the
   stripping plugin, the Hono dev server, and both production builds.
 
@@ -173,8 +177,11 @@ example to forward `class` to an inner element.
 
 ```ts
 // one file for markup and behavior
-import { signal } from 'alien-signals'
+import * as alien from 'alien-signals'
 import { define } from 'microtags'
+import { signals } from 'microtags/signals/alien'
+
+const { signal } = signals(alien)
 
 export const HydraCounter = define('hydra-counter')
     .withProps(p => ({
@@ -193,11 +200,11 @@ export const HydraCounter = define('hydra-counter')
             <button data-ref="${refs.inc}">+</button>`
     })
     .setup(ctx => {  // clientside only
-        const count = signal(ctx.props.start())
+        const count = signal(ctx.props.start.value)
         ctx.effect(() => {
-            ctx.refs.display.textContent = String(count())
+            ctx.refs.display.textContent = String(count.value)
         })
-        ctx.on(ctx.refs.inc, 'click', () => count(count() + 1))
+        ctx.on(ctx.refs.inc, 'click', () => { count.value++ })
     })
 ```
 
@@ -501,7 +508,7 @@ create the component. `pages/notice.ts` shows the notice in a reactive
 region driven by state:
 
 ```ts
-html`${() => state.noticeOpen() ?
+html`${() => state.noticeOpen.value ?
     html`<${Notice} message=${'Saved'}
         ondismiss=${() => State.dismissNotice(state)} />` :
     ''}`

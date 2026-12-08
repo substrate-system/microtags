@@ -1,7 +1,7 @@
-import { computed } from 'alien-signals'
 import { define, bindProp } from 'microtags'
 import { html, raw } from 'microtags/htm'
 import { Badge } from './badge.js'
+import { computed } from '../signals.js'
 import './counter.css'
 
 /**
@@ -42,7 +42,7 @@ export const Counter = define('hydra-counter')
             ${raw(children)}`
     })
     .setup(ctx => {
-        const label = computed(() => String(ctx.props.count()))
+        const label = computed(() => String(ctx.props.count.value))
         // the badge's label reads through to the computed
         bindProp(ctx.refs.current, 'label', label)
 

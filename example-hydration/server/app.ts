@@ -19,7 +19,7 @@ export function createApp (opts:AppOptions):Hono {
     const app = new Hono()
 
     async function page (state:AppState):Promise<string> {
-        const body = pageFor(state.route())(state)
+        const body = pageFor(state.route.value)(state)
         return assemble(
             await opts.loadScaffold(),
             String(Layout(state, body)),

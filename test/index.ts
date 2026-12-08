@@ -1,11 +1,21 @@
 import { test } from '@substrate-system/tapzero'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import { signal, effect, computed } from 'alien-signals'
-import { peek, untracked, define, bindProp } from '../src/index.js'
+import {
+    signal,
+    computed,
+    effect,
+    batch,
+    untracked,
+} from './engine.js'
+import { define, bindProp } from '../src/index.js'
 import { factory } from '../src/factory.js'
 import { coerceNumber } from '../src/util.js'
 import { ComponentBuilder } from '../src/builders.js'
-import { createContext, provide } from '../src/context.js'
+import {
+    createContext,
+    provide,
+    resolveContextSignal,
+} from '../src/context.js'
 import type { ContextToken } from '../src/types.js'
 import { render, renderList } from '../src/render.js'
 import { html, raw } from '../src/htm.js'
@@ -38,12 +48,12 @@ test('peek reads a signal without subscribing', t => {
     effect(() => {
         runs++
         // peek inside an effect should NOT create a subscription
-        peek(count)
+        count.peek()
     })
 
     t.equal(runs, 1, 'effect runs once on creation')
 
-    count(1)
+    count.value = 1
     t.equal(runs, 1, 'effect does NOT re-run when peeked signal changes')
 })
 
@@ -53,19 +63,19 @@ test('untracked reads do not create subscriptions', t => {
 
     effect(() => {
         runs++
-        untracked(() => a())
+        untracked(() => a.value)
     })
 
     t.equal(runs, 1, 'effect runs once on creation')
-    a(20)
+    a.value = 20
     t.equal(runs, 1, 'effect does NOT re-run after untracked read')
 })
 
 test('peek returns current signal value', t => {
     const s = signal('hello')
-    t.equal(peek(s), 'hello', 'peek returns current value')
-    s('world')
-    t.equal(peek(s), 'world', 'peek returns updated value')
+    t.equal(s.peek(), 'hello', 'peek returns current value')
+    s.value = 'world'
+    t.equal(s.peek(), 'world', 'peek returns updated value')
 })
 
 test('untracked restores subscription context', t => {
@@ -75,14 +85,14 @@ test('untracked restores subscription context', t => {
 
     effect(() => {
         runs++
-        a() // tracked
-        untracked(() => b()) // not tracked
+        a.value // tracked
+        untracked(() => b.value) // not tracked
     })
 
     t.equal(runs, 1, 'initial run')
-    b(1)
+    b.value = 1
     t.equal(runs, 1, 'b change does not trigger re-run')
-    a(1)
+    a.value = 1
     t.equal(runs, 2, 'a change does trigger re-run')
 })
 
@@ -123,14 +133,14 @@ test('define: a second setup for a registered tag does not throw', t => {
 test('reactive props: reading, writing, and reacting', t => {
     let effectRuns = 0
     let lastValue:number | undefined
-    let propSignal:((v?:number) => number) | undefined
+    let propSignal:{ value:number } | undefined
 
     define('test-us011-reactive-props')
         .withProps((p) => ({ count: p.number() }))
         .setup((ctx) => {
-            propSignal = ctx.props.count as any
+            propSignal = ctx.props.count
             ctx.effect(() => {
-                lastValue = ctx.props.count()
+                lastValue = ctx.props.count.value
                 effectRuns++
             })
         })
@@ -143,7 +153,7 @@ test('reactive props: reading, writing, and reacting', t => {
     t.equal(effectRuns, 1, 'effect ran once on connect')
 
     // Write to the prop signal directly (not via attribute)
-    ;(propSignal as any)(99)
+    propSignal!.value = 99
     t.equal(lastValue, 99, 'effect re-ran after writing to prop signal')
     t.equal(effectRuns, 2, 'effect ran twice total')
 
@@ -172,7 +182,7 @@ test('factory: connectedCallback hydrates props from attributes', t => {
         props: { count: coerceNumber },
         observedAttrNames: ['count'],
         setup: (ctx) => {
-            capturedCount = ctx.props.count()
+            capturedCount = ctx.props.count.value
         },
     })
     customElements.define('test-factory-hydrate', El)
@@ -190,7 +200,7 @@ test('factory: attributeChangedCallback updates prop signal', t => {
         observedAttrNames: ['count'],
         setup: (ctx) => {
             ctx.effect(() => {
-                ctx.props.count() // track the signal
+                ctx.props.count.value // track the signal
                 effectRunCount++
             })
         },
@@ -231,7 +241,7 @@ test('factory: effects are disposed on disconnect', async t => {
         observedAttrNames: [],
         setup: (ctx) => {
             ctx.effect(() => {
-                count() // track external signal
+                count.value // track external signal
                 effectRunCount++
             })
         },
@@ -240,11 +250,11 @@ test('factory: effects are disposed on disconnect', async t => {
     const el = document.createElement('test-factory-effect-dispose')
     document.body.appendChild(el)
     t.equal(effectRunCount, 1, 'effect ran on connect')
-    count(1)
+    count.value = 1
     t.equal(effectRunCount, 2, 'effect ran after signal change')
     document.body.removeChild(el)
     await Promise.resolve()
-    count(2)
+    count.value = 2
     t.equal(effectRunCount, 2, 'effect did NOT run after disconnect')
 })
 
@@ -348,22 +358,22 @@ test('factory: reconnecting after teardown runs setup again', async t => {
 test('factory: reconnect preserves programmatically-set prop values', async t => {
     // Capture the signal reference during setup so we can write to it directly
     // (simulates external code setting a prop without going through attributes)
-    let capturedSignal:((v?:number) => number) | null = null
+    let capturedSignal:{ value:number } | null = null
     const captured:number[] = []
     const El = factory({
         props: { count: coerceNumber },
         observedAttrNames: ['count'],
         setup: (ctx) => {
             if (capturedSignal === null) {
-                capturedSignal = ctx.props.count as any
+                capturedSignal = ctx.props.count
             }
-            captured.push(ctx.props.count())
+            captured.push(ctx.props.count.value)
         },
     })
     customElements.define('test-factory-preserve', El)
     const el = document.createElement('test-factory-preserve')
     document.body.appendChild(el) // first connect: no attr → count = NaN
-    ;(capturedSignal as any)(42) // programmatically set count to 42
+    capturedSignal!.value = 42 // programmatically set count to 42
     document.body.removeChild(el) // disconnect: cleanups run, signal stays 42
     await Promise.resolve()
     document.body.appendChild(el) // reconnect: no attr → signal keeps 42
@@ -422,7 +432,7 @@ test('withProps: p.number() hydrates number from attribute', t => {
     let capturedValue:number | undefined
     new ComponentBuilder('test-wp-number')
         .withProps((p) => ({ count: p.number() }))
-        .setup((ctx) => { capturedValue = ctx.props.count() })
+        .setup((ctx) => { capturedValue = ctx.props.count.value })
 
     const el = document.createElement('test-wp-number')
     el.setAttribute('count', '7')
@@ -435,7 +445,7 @@ test('withProps: p.string() hydrates string from attribute', t => {
     let capturedValue:string | undefined
     new ComponentBuilder('test-wp-string')
         .withProps((p) => ({ label: p.string() }))
-        .setup((ctx) => { capturedValue = ctx.props.label() })
+        .setup((ctx) => { capturedValue = ctx.props.label.value })
 
     const el = document.createElement('test-wp-string')
     el.setAttribute('label', 'hello')
@@ -450,11 +460,11 @@ test('withProps: p.boolean() coerces attribute presence', t => {
 
     new ComponentBuilder('test-wp-bool-true')
         .withProps((p) => ({ active: p.boolean() }))
-        .setup((ctx) => { capturedTrue = ctx.props.active() })
+        .setup((ctx) => { capturedTrue = ctx.props.active.value })
 
     new ComponentBuilder('test-wp-bool-false')
         .withProps((p) => ({ active: p.boolean() }))
-        .setup((ctx) => { capturedFalse = ctx.props.active() })
+        .setup((ctx) => { capturedFalse = ctx.props.active.value })
 
     const elT = document.createElement('test-wp-bool-true')
     elT.setAttribute('active', '')
@@ -472,7 +482,7 @@ test('withProps: p.json() parses attribute as JSON', t => {
     let capturedValue:{ x:number } | undefined
     new ComponentBuilder('test-wp-json')
         .withProps((p) => ({ data: p.json<{ x: number }>() }))
-        .setup((ctx) => { capturedValue = ctx.props.data() })
+        .setup((ctx) => { capturedValue = ctx.props.data.value })
 
     const el = document.createElement('test-wp-json')
     el.setAttribute('data', '{"x":42}')
@@ -498,7 +508,7 @@ test('withProps: p.schema() accepts a Standard Schema validator', t => {
     let capturedValue:number | undefined
     new ComponentBuilder('test-wp-schema')
         .withProps((p) => ({ count: p.schema(numSchema) }))
-        .setup((ctx) => { capturedValue = ctx.props.count() })
+        .setup((ctx) => { capturedValue = ctx.props.count.value })
 
     const el = document.createElement('test-wp-schema')
     el.setAttribute('count', '99')
@@ -514,9 +524,9 @@ test('withProps: p.prop() creates a property-only (non-observed) prop', t => {
     new ComponentBuilder('test-wp-prop-only')
         .withProps((p) => ({ internal: p.prop(42) }))
         .setup((ctx) => {
-            capturedValue = ctx.props.internal()
+            capturedValue = ctx.props.internal.value
             ctx.effect(() => {
-                ctx.props.internal()
+                ctx.props.internal.value
                 attrChangeCount++
             })
         })
@@ -540,7 +550,7 @@ test('withProps: observed attributes react to attributeChangedCallback', t => {
         .withProps((p) => ({ count: p.number() }))
         .setup((ctx) => {
             ctx.effect(() => {
-                ctx.props.count()
+                ctx.props.count.value
                 runCount++
             })
         })
@@ -797,12 +807,12 @@ test('ctx.bind: two-way text input writes user input to signal', t => {
     const inp = el.querySelector('input') as HTMLInputElement
     t.equal(inp.value, 'initial',
         'forward: input value set from signal')
-    value('updated')
+    value.value = 'updated'
     t.equal(inp.value, 'updated',
         'forward: signal change updates input')
     inp.value = 'typed by user'
     inp.dispatchEvent(new Event('input', { bubbles: true }))
-    t.equal(value(), 'typed by user',
+    t.equal(value.value, 'typed by user',
         'write-back: input event to signal')
     document.body.removeChild(el)
 })
@@ -821,12 +831,12 @@ test('ctx.bind: checkbox auto-detects checked/change', t => {
     const box = el.querySelector('input') as HTMLInputElement
     t.equal(box.checked, false,
         'forward: box unchecked from signal')
-    checked(true)
+    checked.value = true
     t.equal(box.checked, true,
         'forward: signal change checks the box')
     box.checked = false
     box.dispatchEvent(new Event('change', { bubbles: true }))
-    t.equal(checked(), false,
+    t.equal(checked.value, false,
         'write-back: change event updates signal')
     document.body.removeChild(el)
 })
@@ -837,14 +847,14 @@ test('ctx.bind: getter one-way derives a property from a signal', t => {
         .setup((ctx) => {
             const span = document.createElement('span')
             ctx.host.appendChild(span)
-            ctx.bind(() => String(count()), span,
+            ctx.bind(() => String(count.value), span,
                 { prop: 'textContent' })
         })
     const el = document.createElement('test-ctx-bind-getter')
     document.body.appendChild(el)
     const span = el.querySelector('span') as HTMLElement
     t.equal(span.textContent, '2', 'getter sets textContent')
-    count(5)
+    count.value = 5
     t.equal(span.textContent, '5',
         're-runs when read signal changes')
     document.body.removeChild(el)
@@ -864,12 +874,12 @@ test('ctx.bind: number input auto-detects valueAsNumber/input', t => {
     const inp = el.querySelector('input') as HTMLInputElement
     t.equal(inp.valueAsNumber, 1,
         'forward: valueAsNumber from signal')
-    n(4)
+    n.value = 4
     t.equal(inp.valueAsNumber, 4,
         'forward: signal change updates input')
     inp.valueAsNumber = 7
     inp.dispatchEvent(new Event('input', { bubbles: true }))
-    t.equal(n(), 7,
+    t.equal(n.value, 7,
         'write-back: input event updates signal as number')
     document.body.removeChild(el)
 })
@@ -891,7 +901,7 @@ test('ctx.peek: no subscription inside ctx.effect', t => {
     const el = document.createElement('test-ctx-peek')
     document.body.appendChild(el)
     t.equal(effectRuns, 1, 'effect ran once on connect')
-    mySignal(1)
+    mySignal.value = 1
     t.equal(effectRuns, 1, 'effect did not re-run (peek does not subscribe)')
     document.body.removeChild(el)
 })
@@ -949,7 +959,7 @@ test('define: full chain registers and works', t => {
     let propVal:number | undefined
     define('test-define-chain')
         .withProps((p) => ({ count: p.number() }))
-        .setup((ctx) => { propVal = ctx.props.count() })
+        .setup((ctx) => { propVal = ctx.props.count.value })
     const el = document.createElement('test-define-chain')
     el.setAttribute('count', '7')
     document.body.appendChild(el)
@@ -966,7 +976,7 @@ test('withProps + withRefs + withContexts chain type-checks', t => {
         .withRefs((r) => ({ btn: r.one() }))
         .withContexts(() => ({ mode: ModeCtx }))
         .setup((ctx) => {
-            propVal = ctx.props.count()
+            propVal = ctx.props.count.value
             refEl = ctx.refs.btn
         })
 
@@ -1207,9 +1217,9 @@ test('attribute hydration: props initialized from attributes on connect', t => {
             active: p.boolean(),
         }))
         .setup((ctx) => {
-            capturedStr = ctx.props.name()
-            capturedNum = ctx.props.count()
-            capturedBool = ctx.props.active()
+            capturedStr = ctx.props.name.value
+            capturedNum = ctx.props.count.value
+            capturedBool = ctx.props.active.value
         })
 
     const el = document.createElement('test-us012-hydrate')
@@ -1233,7 +1243,7 @@ test('attributeChangedCallback: updates prop signal on attribute change', t => {
         .withProps((p) => ({ score: p.number() }))
         .setup((ctx) => {
             ctx.effect(() => {
-                lastVal = ctx.props.score()
+                lastVal = ctx.props.score.value
                 effectRuns++
             })
         })
@@ -1376,7 +1386,7 @@ test('untracked: reading inside ctx.effect does not create subscription', t => {
         .setup((ctx) => {
             ctx.effect(() => {
                 effectRuns++
-                untracked(() => external())
+                untracked(() => external.value)
             })
         })
 
@@ -1384,9 +1394,9 @@ test('untracked: reading inside ctx.effect does not create subscription', t => {
     document.body.appendChild(el)
 
     t.equal(effectRuns, 1, 'effect runs once on setup')
-    external(1)
+    external.value = 1
     t.equal(effectRuns, 1, 'effect did not re-run after untracked read')
-    external(2)
+    external.value = 2
     t.equal(effectRuns, 1, 'still no re-run on second change')
 
     document.body.removeChild(el)
@@ -1417,7 +1427,7 @@ test('cleanup: ctx.effect disposed on disconnect', async t => {
     define('test-us014-effect-cleanup')
         .setup((ctx) => {
             ctx.effect(() => {
-                external()
+                external.value
                 effectRuns++
             })
         })
@@ -1425,11 +1435,11 @@ test('cleanup: ctx.effect disposed on disconnect', async t => {
     const el = document.createElement('test-us014-effect-cleanup')
     document.body.appendChild(el)
     t.equal(effectRuns, 1, 'effect ran on connect')
-    external(1)
+    external.value = 1
     t.equal(effectRuns, 2, 'effect ran after signal change')
     document.body.removeChild(el)
     await Promise.resolve()
-    external(2)
+    external.value = 2
     t.equal(effectRuns, 2, 'effect did not run after disconnect')
 })
 
@@ -1447,11 +1457,11 @@ test('cleanup: ctx.bind stops updating DOM property on disconnect', async t => {
     document.body.appendChild(el)
     const span = el.querySelector('span') as HTMLElement
     t.equal(span.title, 'initial', 'binding active on connect')
-    label('updated')
+    label.value = 'updated'
     t.equal(span.title, 'updated', 'binding updates on signal change')
     document.body.removeChild(el)
     await Promise.resolve()
-    label('after-disconnect')
+    label.value = 'after-disconnect'
     t.equal(span.title, 'updated', 'binding stopped after disconnect')
 })
 
@@ -1728,7 +1738,7 @@ test('prop accessor: assigning a value updates the setup signal', t => {
     const El = define('test-accessor-write')
         .withProps(p => ({ count: p.number() }))
         .setup(ctx => {
-            ctx.effect(() => { seen.push(ctx.props.count()) })
+            ctx.effect(() => { seen.push(ctx.props.count.value) })
         })
     const el = new El()
     el.setAttribute('count', '1')
@@ -1744,23 +1754,52 @@ test('prop accessor: assigning a signal makes the prop follow it', t => {
     const El = define('test-accessor-signal')
         .withProps(p => ({ label: p.string() }))
         .setup(ctx => {
-            ctx.effect(() => { seen.push(ctx.props.label()) })
+            ctx.effect(() => { seen.push(ctx.props.label.value) })
         })
     const el = new El()
     document.body.appendChild(el)
     const src = signal('a')
     ;(el as any).label = src
     t.equal(el.label, 'a', 'reads through to the signal')
-    src('b')
+    src.value = 'b'
     t.equal(el.label, 'b', 'follows later signal writes')
     t.deepEqual(seen.slice(-2), ['a', 'b'], 'setup effect tracks it')
     el.setAttribute('label', 'ignored')
     t.equal(el.label, 'b', 'attribute does not override a bound signal')
     el.label = 'plain'
     t.equal(el.label, 'plain', 'a plain value replaces the binding')
-    src('c')
+    src.value = 'c'
     t.equal(el.label, 'plain', 'old signal no longer drives the prop')
     document.body.removeChild(el)
+})
+
+test('prop accessor: a plain function is stored, not called', t => {
+    let calls = 0
+    const fn = () => { calls++; return 'called' }
+    const seen:unknown[] = []
+    const El = define('test-accessor-function')
+        .withProps(p => ({ format: p.prop<() => string>(() => 'init') }))
+        .setup(ctx => {
+            ctx.effect(() => { seen.push(ctx.props.format.value) })
+        })
+    const el = new El()
+    document.body.appendChild(el)
+    el.format = fn
+    t.equal(el.format, fn, 'the accessor reads the function back')
+    t.equal(seen[seen.length - 1], fn, 'setup reads it as the prop value')
+    t.equal(calls, 0, 'the function was not called')
+
+    const early = document.createElement('test-accessor-function-pre') as any
+    early.format = fn
+    document.body.appendChild(early)
+    let got:unknown
+    define('test-accessor-function-pre')
+        .withProps(p => ({ format: p.prop<() => string>(() => 'init') }))
+        .setup(ctx => { got = ctx.props.format.value })
+    t.equal(got, fn, 'a pre-upgrade function is stored too')
+    t.equal(calls, 0, 'and not called')
+    el.remove()
+    early.remove()
 })
 
 test('bindProp: the host prop reads and tracks the signal', t => {
@@ -1768,14 +1807,14 @@ test('bindProp: the host prop reads and tracks the signal', t => {
     const El = define('test-bind-prop')
         .withProps(p => ({ count: p.number() }))
         .setup(ctx => {
-            ctx.effect(() => { seen.push(ctx.props.count()) })
+            ctx.effect(() => { seen.push(ctx.props.count.value) })
         })
     const el = new El()
     document.body.appendChild(el)
     const base = signal(2)
-    bindProp(el, 'count', computed(() => base() * 10))
+    bindProp(el, 'count', computed(() => base.value * 10))
     t.equal(el.count, 20, 'reads the bound value')
-    base(3)
+    base.value = 3
     t.equal(el.count, 30, 'follows later changes')
     t.deepEqual(seen.slice(-2), [20, 30], 'setup effect tracks it')
     document.body.removeChild(el)
@@ -1785,7 +1824,7 @@ test('prop accessor: writing a bound prop in setup throws', t => {
     let write:((v:number) => void)|undefined
     const El = define('test-accessor-readonly')
         .withProps(p => ({ count: p.number() }))
-        .setup(ctx => { write = v => ctx.props.count(v) })
+        .setup(ctx => { write = v => { ctx.props.count.value = v } })
     const el = new El()
     document.body.appendChild(el)
     const src = signal(1)
@@ -1796,7 +1835,7 @@ test('prop accessor: writing a bound prop in setup throws', t => {
     const msg = String((err as Error)?.message).toLowerCase()
     t.ok(msg.includes('test-accessor-readonly'), 'message names the tag')
     t.ok(msg.includes('count'), 'message names the prop')
-    t.equal(src(), 1, 'the bound signal keeps its value')
+    t.equal(src.value, 1, 'the bound signal keeps its value')
     t.equal(el.count, 1, 'the prop still reads the bound value')
     document.body.removeChild(el)
 })
@@ -1805,11 +1844,11 @@ test('prop accessor: writing a prop bound to a computed throws', t => {
     let write:((v:number) => void)|undefined
     const El = define('test-accessor-computed')
         .withProps(p => ({ count: p.number() }))
-        .setup(ctx => { write = v => ctx.props.count(v) })
+        .setup(ctx => { write = v => { ctx.props.count.value = v } })
     const el = new El()
     document.body.appendChild(el)
     const base = signal(2)
-    ;(el as any).count = computed(() => base() * 10)
+    ;(el as any).count = computed(() => base.value * 10)
     let err:unknown
     try { write!(5) } catch (e) { err = e }
     t.ok(err instanceof Error, 'the write throws, not silently dropped')
@@ -1821,7 +1860,7 @@ test('prop accessor: an unbound prop is writable by its setup', t => {
     let write:((v:number) => void)|undefined
     const El = define('test-accessor-unbound')
         .withProps(p => ({ count: p.number() }))
-        .setup(ctx => { write = v => ctx.props.count(v) })
+        .setup(ctx => { write = v => { ctx.props.count.value = v } })
     const el = new El()
     el.setAttribute('count', '1')
     document.body.appendChild(el)
@@ -1835,7 +1874,7 @@ test('prop accessor: a new signal from outside replaces the binding', t => {
     const El = define('test-accessor-rebind')
         .withProps(p => ({ count: p.number() }))
         .setup(ctx => {
-            ctx.effect(() => { seen.push(ctx.props.count()) })
+            ctx.effect(() => { seen.push(ctx.props.count.value) })
         })
     const el = new El()
     document.body.appendChild(el)
@@ -1844,9 +1883,9 @@ test('prop accessor: a new signal from outside replaces the binding', t => {
     ;(el as any).count = a
     ;(el as any).count = b
     t.equal(el.count, 100, 'reads the new signal')
-    a(2)
+    a.value = 2
     t.equal(el.count, 100, 'the old signal no longer drives the prop')
-    b(101)
+    b.value = 101
     t.equal(seen[seen.length - 1], 101, 'setup sees the new signal')
     document.body.removeChild(el)
 })
@@ -1863,11 +1902,11 @@ test('prop accessor: pre-upgrade assignments are picked up', t => {
     define('test-accessor-pre')
         .withProps(p => ({ count: p.number() }))
         .setup(ctx => {
-            ctx.effect(() => { seen.push(ctx.props.count()) })
+            ctx.effect(() => { seen.push(ctx.props.count.value) })
         })
     t.equal(a.count, 5, 'plain value picked up at upgrade')
     t.equal(b.count, 10, 'signal picked up at upgrade')
-    src(11)
+    src.value = 11
     t.equal(b.count, 11, 'upgraded host follows the signal')
     t.ok(seen.includes(5) && seen.includes(11), 'setup saw both values')
     document.body.removeChild(a)
@@ -1957,14 +1996,16 @@ test('mount: a signal component prop updates the host', t => {
     const Kept = define('test-mount-sigprop')
         .withProps(p => ({ label: p.string() }))
         .render(() => bhtml`<i></i>`)
-        .setup(ctx => { ctx.effect(() => { seen.push(ctx.props.label()) }) })
+        .setup(ctx => {
+            ctx.effect(() => { seen.push(ctx.props.label.value) })
+        })
     const box = document.createElement('div')
     document.body.appendChild(box)
     const label = signal('one')
     mount(box, bhtml`<${Kept} label=${label} />`)
     const host = box.firstElementChild as any
     t.equal(host.label, 'one', 'reads the signal value')
-    label('two')
+    label.value = 'two'
     t.equal(host.label, 'two', 'follows the signal')
     t.equal(seen[seen.length - 1], 'two', 'setup effect saw the change')
     box.remove()
@@ -1974,16 +2015,16 @@ test('mount: a signal attribute updates; false/null/undefined remove', t => {
     const box = document.createElement('div')
     const v = signal<unknown>('a')
     const fnVal = signal(1)
-    mount(box, bhtml`<p title=${v} data-n=${() => fnVal() * 2}></p>`)
+    mount(box, bhtml`<p title=${v} data-n=${() => fnVal.value * 2}></p>`)
     const p = box.firstElementChild!
     t.equal(p.getAttribute('title'), 'a', 'initial value')
-    v('b')
+    v.value = 'b'
     t.equal(p.getAttribute('title'), 'b', 'updated')
-    fnVal(4)
+    fnVal.value = 4
     t.equal(p.getAttribute('data-n'), '8', 'function attribute updates')
     for (const off of [false, null, undefined]) {
-        v('back')
-        v(off)
+        v.value = 'back'
+        v.value = off
         t.ok(!p.hasAttribute('title'), `${off} removes the attribute`)
     }
 })
@@ -2015,7 +2056,7 @@ test('mount: dispose stops updates and listeners, keeps the DOM', t => {
     )
     const btn = box.firstElementChild as HTMLButtonElement
     dispose()
-    v('b')
+    v.value = 'b'
     btn.click()
     t.equal(btn.getAttribute('title'), 'a', 'attribute no longer updates')
     t.equal(clicks, 0, 'listener no longer fires')
@@ -2044,11 +2085,13 @@ test('mount: creating a component with no render link throws', t => {
 test('region: a conditional adds and removes its content', t => {
     const box = document.createElement('div')
     const open = signal(false)
-    mount(box, bhtml`<div>${() => open() && bhtml`<p class="c">x</p>`}</div>`)
+    mount(box, bhtml`<div>${
+        () => open.value && bhtml`<p class="c">x</p>`
+    }</div>`)
     t.equal(box.querySelectorAll('p.c').length, 0, 'absent when falsy')
-    open(true)
+    open.value = true
     t.equal(box.querySelectorAll('p.c').length, 1, 'added when truthy')
-    open(false)
+    open.value = false
     t.equal(box.querySelectorAll('p.c').length, 0, 'removed when falsy')
 })
 
@@ -2061,7 +2104,7 @@ test('region: plain text updates without replacing neighbours', t => {
     const i = p.querySelector('i')
     const textNode = Array.from(p.childNodes)
         .find(x => x.nodeType === Node.TEXT_NODE)
-    n(2)
+    n.value = 2
     t.equal(p.querySelector('b'), b, 'node before is kept')
     t.equal(p.querySelector('i'), i, 'node after is kept')
     const after = Array.from(p.childNodes)
@@ -2071,7 +2114,7 @@ test('region: plain text updates without replacing neighbours', t => {
 })
 
 function keyedList (box:Element, items:ReturnType<typeof signal<string[]>>) {
-    mount(box, bhtml`<ul>${() => items().map(k =>
+    mount(box, bhtml`<ul>${() => items.value.map(k =>
         bhtml`<li key=${k}>${k}</li>`
     )}</ul>`)
     return () => Array.from(box.querySelectorAll('li'))
@@ -2082,7 +2125,7 @@ test('region: reordering a keyed list moves the same nodes', t => {
     const items = signal(['a', 'b', 'c'])
     const lis = keyedList(box, items)
     const [a, b, c] = lis()
-    items(['c', 'a', 'b'])
+    items.value = ['c', 'a', 'b']
     const now = lis()
     t.equal(now.length, 3, 'same number of items')
     t.equal(now[0], c, 'c moved to the front')
@@ -2095,7 +2138,7 @@ test('region: adding and removing keyed items touches only those', t => {
     const items = signal(['a', 'b', 'c'])
     const lis = keyedList(box, items)
     const [a, , c] = lis()
-    items(['a', 'c', 'd'])
+    items.value = ['a', 'c', 'd']
     const now = lis()
     t.equal(now.length, 3, 'one removed, one added')
     t.equal(now[0], a, 'a kept')
@@ -2113,12 +2156,12 @@ test('region: a host in a keyed list keeps identity on reorder', t => {
     const box = document.createElement('div')
     document.body.appendChild(box)
     const items = signal(['a', 'b'])
-    mount(box, bhtml`<div>${() => items().map(k =>
+    mount(box, bhtml`<div>${() => items.value.map(k =>
         bhtml`<${Item} key=${k} label=${k} />`
     )}</div>`)
     const [a, b] = Array.from(box.querySelectorAll(Item.TAG))
     const before = setups
-    items(['b', 'a'])
+    items.value = ['b', 'a']
     const now = Array.from(box.querySelectorAll(Item.TAG))
     t.equal(now[0], b, 'b host is the same node')
     t.equal(now[1], a, 'a host is the same node')
@@ -2139,16 +2182,16 @@ test('region: without moveBefore, a reorder keeps host state', async t => {
     const box = document.createElement('div')
     document.body.appendChild(box)
     const items = signal(['a', 'b', 'c'])
-    mount(box, bhtml`<div>${() => items().map(k =>
+    mount(box, bhtml`<div>${() => items.value.map(k =>
         bhtml`<${Item} key=${k} label=${k} />`
     )}</div>`)
     // force the insertBefore fallback, as in browsers with no moveBefore
     ;(box.firstElementChild as any).moveBefore = undefined
-    states[0](10)
-    items(['c', 'a', 'b'])
+    states[0].value = 10
+    items.value = ['c', 'a', 'b']
     await Promise.resolve()
     t.equal(setups, 3, 'setup ran once per host')
-    t.equal(states[0](), 10, 'state from setup survived the reorder')
+    t.equal(states[0].value, 10, 'state from setup survived the reorder')
     box.remove()
 })
 
@@ -2170,7 +2213,7 @@ test('region: duplicate keys introduced by an update throw', t => {
     keyedList(box, items)
     let caught:Error | null = null
     try {
-        items(['a', 'later-dup', 'later-dup'])
+        items.value = ['a', 'later-dup', 'later-dup']
     } catch (err) {
         caught = err as Error
     }
@@ -2190,7 +2233,7 @@ function reorderWith (
         configurable: true,
     })
     const before = lis()
-    items(['c', 'a', 'b'])
+    items.value = ['c', 'a', 'b']
     const after = lis()
     box.remove()
     return { before, after }
@@ -2217,9 +2260,9 @@ test('region: a missing moveBefore falls back to insertBefore', t => {
 test('region: unkeyed same-tag children are patched in place', t => {
     const box = document.createElement('div')
     const cls = signal('one')
-    mount(box, bhtml`<div>${() => bhtml`<p class=${cls()}>x</p>`}</div>`)
+    mount(box, bhtml`<div>${() => bhtml`<p class=${cls.value}>x</p>`}</div>`)
     const p = box.querySelector('p')
-    cls('two')
+    cls.value = 'two'
     t.equal(box.querySelector('p'), p, 'same node')
     t.equal(p!.getAttribute('class'), 'two', 'attribute updated')
 })
@@ -2232,9 +2275,11 @@ test('region: a kept host has its props rebound', t => {
     const box = document.createElement('div')
     document.body.appendChild(box)
     const label = signal('one')
-    mount(box, bhtml`<div>${() => bhtml`<${Kept} label=${label()} />`}</div>`)
+    mount(box, bhtml`<div>${
+        () => bhtml`<${Kept} label=${label.value} />`
+    }</div>`)
     const host = box.querySelector(Kept.TAG) as any
-    label('two')
+    label.value = 'two'
     t.equal(box.querySelector(Kept.TAG), host, 'host is kept')
     t.equal(host.label, 'two', 'prop rebound to the new value')
     box.remove()
@@ -2249,13 +2294,13 @@ test('region: host markup untouched, children range updated', t => {
     document.body.appendChild(box)
     const n = signal(1)
     mount(box, bhtml`<div>${() =>
-        bhtml`<${Wrap}><p class="in" data-n=${n()}>in</p></${Wrap}>`
+        bhtml`<${Wrap}><p class="in" data-n=${n.value}>in</p></${Wrap}>`
     }</div>`)
     const host = box.querySelector(Wrap.TAG)!
     const own = host.querySelector('b.own')!
     own.setAttribute('data-touched', '')
     const inner = host.querySelector('p.in')!
-    n(2)
+    n.value = 2
     t.equal(box.querySelector(Wrap.TAG), host, 'host kept')
     t.equal(host.querySelector('b.own'), own, 'own markup node kept')
     t.ok(own.hasAttribute('data-touched'), 'own markup not reconciled')
@@ -2269,10 +2314,10 @@ test('region: dispose stops region updates', t => {
     const open = signal(false)
     const dispose = mount(
         box,
-        bhtml`<div>${() => open() && bhtml`<p></p>`}</div>`
+        bhtml`<div>${() => open.value && bhtml`<p></p>`}</div>`
     )
     dispose()
-    open(true)
+    open.value = true
     t.equal(box.querySelectorAll('p').length, 0, 'region did not update')
 })
 
@@ -2288,7 +2333,7 @@ test('controls: a bound value is a property, not an attribute', t => {
     t.equal(input.value, 'hello', 'input shows the bound value')
     t.equal(area.value, 'hello', 'textarea shows the bound value')
     t.ok(!input.hasAttribute('value'), 'no value attribute on the input')
-    v('bye')
+    v.value = 'bye'
     t.equal(input.value, 'bye', 'input follows the signal')
     t.equal(area.value, 'bye', 'textarea follows the signal')
     t.ok(!input.hasAttribute('value'), 'still no value attribute')
@@ -2298,15 +2343,15 @@ test('controls: an edit survives a re-render; a new bound value wins', t => {
     const box = document.createElement('div')
     const v = signal('a')
     const other = signal(1)
-    mount(box, bhtml`<div>${() => bhtml`<form data-n=${other()}>
-        <input value=${v()} /></form>`}</div>`)
+    mount(box, bhtml`<div>${() => bhtml`<form data-n=${other.value}>
+        <input value=${v.value} /></form>`}</div>`)
     const input = box.querySelector('input')!
     input.value = 'typed'
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    other(2)
+    other.value = 2
     t.equal(box.querySelector('input'), input, 'input is kept')
     t.equal(input.value, 'typed', 'unrelated re-render keeps the edit')
-    v('b')
+    v.value = 'b'
     t.equal(input.value, 'b', 'a changed bound value replaces the edit')
 })
 
@@ -2314,17 +2359,17 @@ test('controls: a toggle survives a re-render; a new bound value wins', t => {
     const box = document.createElement('div')
     const on = signal(false)
     const other = signal(1)
-    mount(box, bhtml`<div>${() => bhtml`<form data-n=${other()}>
-        <input type="checkbox" checked=${on()} /></form>`}</div>`)
+    mount(box, bhtml`<div>${() => bhtml`<form data-n=${other.value}>
+        <input type="checkbox" checked=${on.value} /></form>`}</div>`)
     const box1 = box.querySelector('input')!
     t.equal(box1.checked, false, 'starts unchecked')
     box1.click()
     t.equal(box1.checked, true, 'visitor checked it')
-    other(2)
+    other.value = 2
     t.equal(box.querySelector('input'), box1, 'checkbox is kept')
     t.equal(box1.checked, true, 'unrelated re-render keeps the toggle')
-    on(true)
-    on(false)
+    on.value = true
+    on.value = false
     t.equal(box1.checked, false, 'a changed bound value replaces it')
 })
 
@@ -2339,7 +2384,7 @@ test('controls: a select created with a bound value selects it', t => {
     const select = box.querySelector('select')!
     t.equal(select.value, 'b', 'the matching option is selected')
     t.ok(select.options[1].selected, 'option b is selected')
-    v('c')
+    v.value = 'c'
     t.equal(select.value, 'c', 'select follows the signal')
 })
 
@@ -2348,10 +2393,10 @@ test('controls: null bound to value is an empty string', t => {
     const v = signal<string | null>('x')
     mount(box, bhtml`<input value=${v} />`)
     const input = box.querySelector('input')!
-    v(null)
+    v.value = null
     t.equal(input.value, '', 'null writes an empty string')
-    v('y')
-    v(undefined as unknown as null)
+    v.value = 'y'
+    v.value = undefined as unknown as null
     t.equal(input.value, '', 'undefined writes an empty string')
 })
 
@@ -2413,7 +2458,7 @@ test('adopt: a signal prop updates the adopted host', t => {
     const host = box.firstElementChild as any
     const label = signal('one')
     mount(box, bhtml`<${Kept} label=${label} />`)
-    label('two')
+    label.value = 'two'
     t.equal(box.firstElementChild, host, 'host is the same node')
     t.equal(host.label, 'two', 'host follows the signal')
     box.remove()
@@ -2426,7 +2471,7 @@ test('adopt: a bound attribute and a listener work', t => {
     let clicks = 0
     mount(box, bhtml`<div><button title=${title}
         onclick=${() => { clicks++ }}>go</button></div>`)
-    title('b')
+    title.value = 'b'
     t.equal(btn.getAttribute('title'), 'b', 'attribute is bound')
     btn.click()
     t.equal(clicks, 1, 'listener is attached')
@@ -2439,11 +2484,11 @@ test('adopt: a conditional region adds and removes content', t => {
     const p = box.querySelector('p.c')
     const open = signal(true)
     mount(box, bhtml`<div>${() =>
-        open() && bhtml`<p class="c">x</p>`}</div>`)
+        open.value && bhtml`<p class="c">x</p>`}</div>`)
     t.equal(box.querySelector('p.c'), p, 'content adopted')
-    open(false)
+    open.value = false
     t.equal(box.querySelector('p.c'), null, 'content removed')
-    open(true)
+    open.value = true
     t.ok(box.querySelector('p.c'), 'content added back')
 })
 
@@ -2459,9 +2504,9 @@ test('adopt: a keyed list of hosts reorders with identity kept', t => {
         '</test-adopt-keyed><!--]--></ul>')
     const [a, b] = Array.from(box.querySelectorAll(Item.TAG))
     const items = signal(['a', 'b'])
-    mount(box, bhtml`<ul>${() => items().map(k =>
+    mount(box, bhtml`<ul>${() => items.value.map(k =>
         bhtml`<${Item} key=${k} label=${k} />`)}</ul>`)
-    items(['b', 'a'])
+    items.value = ['b', 'a']
     const now = Array.from(box.querySelectorAll(Item.TAG))
     t.equal(now.length, 2, 'no host created')
     t.equal(now[0], b, 'b moved to the front')
@@ -2478,7 +2523,7 @@ test('adopt: a host whose render link was stripped is adopted', t => {
     const host = box.firstElementChild as any
     const n = signal(1)
     mount(box, bhtml`<${Stripped} n=${n} />`)
-    n(2)
+    n.value = 2
     t.equal(box.firstElementChild, host, 'host kept')
     t.equal(host.n, 2, 'prop bound')
     box.remove()
@@ -2500,7 +2545,7 @@ test('adopt: a host children range is bound; no range is skipped', t => {
     mount(box, bhtml`<${Wrap}><p class=${cls}>in</p></${Wrap}><${Drop}>
         <p class=${cls}>in</p></${Drop}>`)
     t.equal(box.innerHTML, before, 'adoption changed nothing')
-    cls('x')
+    cls.value = 'x'
     t.equal(box.querySelector(`${Wrap.TAG} p`)!.className, 'x',
         'content in the range is bound')
     t.equal(box.querySelectorAll('p').length, 1,
@@ -2548,13 +2593,13 @@ test('adopt: nested hosts and regions do not end the children early', t => {
     const n = signal(1)
     let clicks = 0
     mount(box, bhtml`<div>${() => {
-        n()
+        n.value
         return bhtml`<${Outer}><${Inner}><p>x</p></${Inner}><button
             onclick=${() => { clicks++ }}>go</button>${() => 't'}</${Outer}>`
     }}</div>`)
     btn.click()
     t.equal(clicks, 1, 'outer children bound on adoption')
-    n(2)
+    n.value = 2
     t.equal(box.querySelector(Outer.TAG), host, 'host kept')
     t.equal(box.querySelector('button'), btn, 'button kept')
     t.equal(allNodes(host).length, count, 'children range morphed whole')
@@ -2579,7 +2624,7 @@ test('adopt: a tag mismatch warns and leaves that subtree', t => {
     }
     t.equal(warns.length, 1, 'warned once')
     t.equal(box.innerHTML, before, 'nothing changed on adoption')
-    title('b')
+    title.value = 'b'
     t.equal(box.querySelector('span')!.getAttribute('title'), 'a',
         'mismatched subtree untouched')
     t.equal(box.querySelector('p')!.getAttribute('title'), 'b',
@@ -2692,7 +2737,7 @@ test('adopt: a bound attribute after text-and-element raw() updates', t => {
     })
     t.equal(warns.length, 0, 'no adoption warning')
     t.equal(box.innerHTML, before, 'adoption changed nothing')
-    title('b')
+    title.value = 'b'
     t.equal(box.querySelector('span')!.getAttribute('title'), 'b',
         'attribute is bound')
     box.remove()
@@ -2737,7 +2782,7 @@ test('adopt: a bound attribute that matches is not written', t => {
             hidden=${hidden}></b>`)
     })
     t.equal(writes.length, 0, 'no attribute mutations')
-    const later = attrWrites(box, () => { title('b') })
+    const later = attrWrites(box, () => { title.value = 'b' })
     t.equal(later.length, 1, 'a later change is written')
     t.equal(box.querySelector('p')!.getAttribute('title'), 'b',
         'attribute follows the signal')
@@ -2755,8 +2800,8 @@ test('adopt: a bound attribute that differs is written once', t => {
     t.equal(writes.length, 2, 'one write per differing attribute')
     t.equal(p.getAttribute('title'), 'new', 'value written')
     t.ok(!p.hasAttribute('hidden'), 'false removes the attribute')
-    title('newer')
-    hidden(true)
+    title.value = 'newer'
+    hidden.value = true
     t.equal(p.getAttribute('title'), 'newer', 'later changes still apply')
     t.ok(p.hasAttribute('hidden'), 'later true adds the attribute')
     box.remove()
@@ -2792,9 +2837,9 @@ test('adopt: an edit survives a re-render; a new bound value wins', t => {
     mount(box, bhtml`<form data-n=${n}><input value=${v} /></form>`)
     input.value = 'typed'
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    n(2)
+    n.value = 2
     t.equal(input.value, 'typed', 'unrelated re-render keeps the edit')
-    v('b')
+    v.value = 'b'
     t.equal(input.value, 'b', 'a changed bound value replaces the edit')
     box.remove()
 })
@@ -2805,14 +2850,14 @@ test('adopt: an edit in an adopted region survives a re-render', t => {
     const input = box.querySelector('input')!
     const v = signal('a')
     const n = signal(1)
-    mount(box, bhtml`<div>${() => bhtml`<form data-n=${n()}>
-        <input value=${v()} /></form>`}</div>`)
+    mount(box, bhtml`<div>${() => bhtml`<form data-n=${n.value}>
+        <input value=${v.value} /></form>`}</div>`)
     input.value = 'typed'
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    n(2)
+    n.value = 2
     t.equal(box.querySelector('input'), input, 'input is kept')
     t.equal(input.value, 'typed', 'unrelated re-render keeps the edit')
-    v('b')
+    v.value = 'b'
     t.equal(input.value, 'b', 'a changed bound value replaces the edit')
     box.remove()
 })
@@ -2851,10 +2896,10 @@ test('adopt: dispose stops updates and leaves the DOM', t => {
     const box = adoptBox('<div><!--[--><!--]--></div>')
     const open = signal(false)
     const dispose = mount(box, bhtml`<div>${() =>
-        open() && bhtml`<p></p>`}</div>`)
+        open.value && bhtml`<p></p>`}</div>`)
     const div = box.firstElementChild
     dispose()
-    open(true)
+    open.value = true
     t.equal(box.querySelectorAll('p').length, 0, 'region did not update')
     t.equal(box.firstElementChild, div, 'DOM left in place')
 })
@@ -2896,9 +2941,9 @@ test('example Counter: count prop drives the badge; buttons emit', t => {
     ;(box.querySelector('[data-ref="inc"]') as HTMLElement).click()
     ;(box.querySelector('[data-ref="dec"]') as HTMLElement).click()
     t.deepEqual(events, ['increment', 'decrement'], 'buttons emit events')
-    t.equal(count(), 12, 'counter does not change the count itself')
+    t.equal(count.value, 12, 'counter does not change the count itself')
 
-    count(40)
+    count.value = 40
     t.equal(Number(text.textContent), 40, 'outside count is shown')
     box.remove()
 })
@@ -2915,7 +2960,7 @@ test('example Badge: assigning label updates its text element', t => {
     const s = signal('three')
     host.label = s as unknown as string
     t.equal(text.textContent, 'three', 'signal value updates the text')
-    s('four')
+    s.value = 'four'
     t.equal(text.textContent, 'four', 'signal change updates the text')
     dispose()
     box.remove()
@@ -2945,11 +2990,11 @@ test('example notice page: state opens and dismisses the notice', t => {
     t.equal(notices().length, 0, 'closed by default')
 
     show.click()
-    t.equal(state.noticeOpen(), true, 'show opens the notice in state')
+    t.equal(state.noticeOpen.value, true, 'show opens the notice in state')
     t.equal(notices().length, 1, 'one notice host is added')
 
     ;(notices()[0].querySelector('button') as HTMLElement).click()
-    t.equal(state.noticeOpen(), false, 'dismiss closes it in state')
+    t.equal(state.noticeOpen.value, false, 'dismiss closes it in state')
     t.equal(notices().length, 0, 'the notice host is removed')
 
     show.click()
@@ -2986,9 +3031,9 @@ test('mount: a spread skips an invalid attribute name', t => {
     const patched = document.createElement('div')
     try {
         mount(patched, bhtml`<section>${
-            () => bhtml`<div ...${attrs} data-n=${n()}></div>`
+            () => bhtml`<div ...${attrs} data-n=${n.value}></div>`
         }</section>`)
-        n(2)
+        n.value = 2
     } catch (err) {
         t.fail(`patch threw: ${err}`)
     }
@@ -3027,8 +3072,8 @@ test('mount: a signal attribute with an invalid name is never written',
         try {
             mount(box, bhtml`<p ...${{ '0bad': v, [BAD_KEY]: v }}
                 data-ok=${ok}></p>`)
-            v('b')
-            ok('yes')
+            v.value = 'b'
+            ok.value = 'yes'
         } catch (err) {
             t.fail(`threw: ${err}`)
         }
@@ -3212,9 +3257,9 @@ test('empty host: a templater host with an empty children region keeps it',
         document.body.appendChild(root)
         try {
             mount(root, bhtml`<test-empty-host-region>${() =>
-                items().map(i => bhtml`<li key=${i}>${i}</li>`)
+                items.value.map(i => bhtml`<li key=${i}>${i}</li>`)
             }</test-empty-host-region>`)
-            items(['a', 'b'])
+            items.value = ['a', 'b']
         } catch (err) {
             t.fail(`threw: ${err}`)
         }
@@ -3382,9 +3427,9 @@ test('formAssociated: composes with withProps, withRefs, withContexts, render', 
         .withRefs(r => ({ out: r.one('span') }))
         .formAssociated()
         .setup(ctx => {
-            gotProp = ctx.props.count() === 7
+            gotProp = ctx.props.count.value === 7
             gotRef = ctx.refs.out instanceof HTMLSpanElement
-            ctx.internals.setFormValue(String(ctx.props.count()))
+            ctx.internals.setFormValue(String(ctx.props.count.value))
         })
 
     t.ok(gotProp, 'props resolved')
@@ -3770,7 +3815,7 @@ test('formAssociated SSR: mount adoption gets internals and FormData', t => {
             bhtml`<span>${props.val}</span>`)
         .setup(ctx => {
             gotInternals = ctx.internals
-            ctx.internals.setFormValue(ctx.props.val())
+            ctx.internals.setFormValue(ctx.props.val.value)
         })
 
     const form = document.createElement('form')
@@ -3806,7 +3851,7 @@ test('formAssociated SSR: empty host with render link gets internals and FormDat
             bhtml`<span>${props.val}</span>`)
         .setup(ctx => {
             gotInternals = ctx.internals
-            ctx.internals.setFormValue(ctx.props.val())
+            ctx.internals.setFormValue(ctx.props.val.value)
         })
 
     const form = document.createElement('form')
@@ -3825,4 +3870,416 @@ test('formAssociated SSR: empty host with render link gets internals and FormDat
     form.remove()
 })
 
+// `.value` signals
+
+test('value signal: bound to a prop, a write re-runs setup effects', t => {
+    const seen:number[] = []
+    const El = define('test-value-bind-accessor')
+        .withProps(p => ({ count: p.number() }))
+        .setup(ctx => {
+            ctx.effect(() => { seen.push(ctx.props.count.value) })
+        })
+    const el = new El()
+    document.body.appendChild(el)
+    const count = signal(1)
+    ;(el as any).count = count
+    t.equal(el.count, 1, 'the prop reads the signal')
+    count.value = 2
+    t.equal(el.count, 2, 'follows a write to .value')
+    t.deepEqual(seen.slice(-2), [1, 2], 'the setup effect re-ran')
+    el.setAttribute('count', '9')
+    t.equal(el.count, 2, 'an attribute does not override the signal')
+    el.count = 5
+    count.value = 3
+    t.equal(el.count, 5, 'a plain value replaces the binding')
+    el.remove()
+})
+
+test('value signal: bindProp binds a computed', t => {
+    const seen:number[] = []
+    const El = define('test-value-bind-prop')
+        .withProps(p => ({ count: p.number() }))
+        .setup(ctx => {
+            ctx.effect(() => { seen.push(ctx.props.count.value) })
+        })
+    const el = new El()
+    document.body.appendChild(el)
+    const base = signal(2)
+    bindProp(el, 'count', computed(() => base.value * 10))
+    t.equal(el.count, 20, 'reads the bound value')
+    base.value = 3
+    t.equal(el.count, 30, 'follows later changes')
+    t.deepEqual(seen.slice(-2), [20, 30], 'setup effect tracks it')
+    el.remove()
+})
+
+test('ctx.props: .value reads, writes and tracks', t => {
+    const seen:number[] = []
+    const peeked:number[] = []
+    let prop!:{ value:number; peek():number }
+    const El = define('test-value-ctx-props')
+        .withProps(p => ({ count: p.number() }))
+        .setup(ctx => {
+            prop = ctx.props.count
+            ctx.effect(() => { seen.push(ctx.props.count.value) })
+            ctx.effect(() => { peeked.push(ctx.props.count.peek()) })
+        })
+    const el = new El()
+    el.setAttribute('count', '1')
+    document.body.appendChild(el)
+    t.equal(prop.value, 1, '.value reads the current prop')
+    t.ok(typeof prop !== 'function', 'a prop signal is not callable')
+    el.setAttribute('count', '2')
+    prop.value = 3
+    t.equal(el.count, 3, 'writing .value writes an unbound prop')
+    t.equal(prop.peek(), 3, 'peek reads it')
+    t.deepEqual(seen, [1, 2, 3], 'the .value effect tracked each change')
+    t.deepEqual(peeked, [1], 'a peeking effect does not subscribe')
+
+    const src = signal(7)
+    ;(el as any).count = src
+    t.equal(prop.value, 7, '.value reads through a bound signal')
+    let err:unknown
+    try { prop.value = 8 } catch (e) { err = e }
+    t.ok(err instanceof Error, 'writing .value of a bound prop throws')
+    t.equal(src.value, 7, 'the bound signal keeps its value')
+    el.remove()
+})
+
+test('value signal: ctx.bind syncs it with a control both ways', t => {
+    const text = signal('a')
+    const upper = computed(() => text.value.toUpperCase())
+    const peeked:string[] = []
+    const El = define('test-value-ctx-bind')
+        .withRefs(r => ({
+            input: r.one<HTMLInputElement>(),
+            out: r.one<HTMLElement>(),
+        }))
+        .setup(ctx => {
+            ctx.bind(text, ctx.refs.input)
+            ctx.bind(upper, ctx.refs.out, { prop: 'textContent' })
+            ctx.effect(() => {
+                peeked.push(ctx.peek(text), upper.peek())
+            })
+        })
+    const el = new El()
+    el.innerHTML = '<input data-ref="input"><b data-ref="out"></b>'
+    document.body.appendChild(el)
+    const input = el.querySelector('input')!
+    const out = el.querySelector('b')!
+    t.equal(input.value, 'a', 'the control starts at the signal value')
+    text.value = 'b'
+    t.equal(input.value, 'b', 'a write updates the control')
+    t.equal(out.textContent, 'B', 'a computed drives a one-way binding')
+    input.value = 'c'
+    input.dispatchEvent(new Event('input'))
+    t.equal(text.value, 'c', 'input writes back to .value')
+    t.deepEqual(peeked, ['a', 'A'], 'peek reads without subscribing')
+    el.remove()
+})
+
+test('provided context: its signal reads and tracks through .value', t => {
+    const Ctx = createContext<string>()
+    const box = document.createElement('div')
+    const child = document.createElement('span')
+    box.appendChild(child)
+    provide(box, Ctx, 'a')
+    const sig = resolveContextSignal(child, Ctx)!
+    const seen:string[] = []
+    const stop = effect(() => { seen.push(sig.value) })
+    provide(box, Ctx, 'b')
+    t.deepEqual(seen, ['a', 'b'], 'the effect tracked the provider')
+    t.equal(sig.peek(), 'b', 'peek reads it')
+    t.ok(typeof sig !== 'function', 'the provider signal is not callable')
+    stop()
+})
+
+test('templater: .value signals in holes update the DOM', t => {
+    const text = signal('a')
+    const title = signal('x')
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    const dispose = mount(box, bhtml`<p title=${title}>${text}</p>`)
+    const p = box.querySelector('p')!
+    t.equal(p.textContent, 'a', 'child hole shows the value')
+    t.equal(p.getAttribute('title'), 'x', 'attribute shows the value')
+    text.value = 'b'
+    title.value = 'y'
+    t.equal(p.textContent, 'b', 'child hole updates')
+    t.equal(p.getAttribute('title'), 'y', 'attribute updates')
+    dispose()
+    box.remove()
+})
+
+test('templater: a .value signal alone, or in a list, is a region', t => {
+    const a = signal('a')
+    const b = signal('b')
+    const box = document.createElement('div')
+    const dispose = mount(box, bhtml`${a}`)
+    t.equal(box.textContent, 'a', 'a template that is only a signal')
+    a.value = 'z'
+    t.equal(box.textContent, 'z', 'updates')
+    dispose()
+
+    const other = document.createElement('div')
+    const stop = mount(other, bhtml`<ul>${() => [b]}</ul>`)
+    b.value = 'c'
+    t.equal(other.textContent, 'c', 'a signal returned by a thunk updates')
+    stop()
+})
+
+test('templater: adopting server markup binds .value signals', t => {
+    const text = signal('a')
+    const title = signal('x')
+    const box = document.createElement('div')
+    box.innerHTML = '<p title="x"><!--[-->a<!--]--></p>'
+    document.body.appendChild(box)
+    const p = box.querySelector('p')!
+    const dispose = mount(box, bhtml`<p title=${title}>${text}</p>`)
+    text.value = 'b'
+    title.value = 'y'
+    t.equal(box.querySelector('p'), p, 'the element is kept')
+    t.equal(p.textContent, 'b', 'child hole updates')
+    t.equal(p.getAttribute('title'), 'y', 'attribute updates')
+    dispose()
+    box.remove()
+})
+
+test('templater: a .value signal as a component prop binds it', t => {
+    const El = define('test-value-templater-prop')
+        .withProps(p => ({ label: p.string() }))
+        .render(() => '<b></b>', { client: true })
+        .setup(ctx => {
+            const b = ctx.host.querySelector('b')!
+            ctx.effect(() => { b.textContent = ctx.props.label.value })
+        })
+    const label = signal('a')
+    const key = signal('k1')
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    const dispose = mount(box, bhtml`
+        <${El} label=${label} data-key=${key} />`)
+    const host = box.querySelector(El.TAG)!
+    t.equal(host.getAttribute('label'), 'a', 'rendered from the value')
+    t.equal(host.getAttribute('data-key'), 'k1', 'extra attribute too')
+    label.value = 'b'
+    t.equal(host.querySelector('b')!.textContent, 'b', 'the prop follows')
+    dispose()
+    box.remove()
+})
+
+test('templater: String() of browser markup reads .value signals', t => {
+    const s = signal('a<b')
+    t.equal(
+        String(bhtml`<p title=${s}>${s}</p>`),
+        '<p title="a&lt;b">a&lt;b</p>'
+    )
+})
+
+test('signal API: computed follows its sources through .value', t => {
+    const a = signal(2)
+    const double = computed(() => a.value * 2)
+    t.equal(double.value, 4)
+    a.value = 5
+    t.equal(double.value, 10)
+    t.equal(double.peek(), 10)
+    let err:unknown
+    try {
+        ;(double as { value:number }).value = 1
+    } catch (e) { err = e }
+    t.ok(err instanceof TypeError, 'a computed cannot be written')
+})
+
+test('nested effects: a re-run or dispose stops the inner effect', t => {
+    const outer = signal(0)
+    const inner = signal(0)
+    const log:string[] = []
+    const stop = effect(() => {
+        const o = outer.value
+        effect(() => {
+            const i = inner.value
+            log.push(`run ${o} ${i}`)
+            return () => log.push(`clean ${o} ${i}`)
+        })
+    })
+    outer.value = 1
+    log.length = 0
+    inner.value = 1
+    t.deepEqual(log, ['clean 1 0', 'run 1 1'],
+        'only the inner effect of the latest run is live')
+    stop()
+    log.length = 0
+    inner.value = 2
+    t.deepEqual(log, [], 'disposing the outer effect stops the inner')
+})
+
+test('nested effects: ownership reaches more than one level', t => {
+    const a = signal(0)
+    let runs = 0
+    const stop = effect(() => {
+        effect(() => {
+            effect(() => {
+                a.value
+                runs++
+            })
+        })
+    })
+    stop()
+    a.value = 1
+    t.equal(runs, 1, 'the innermost effect is disposed too')
+})
+
+test('nested effects: an untracked effect is not owned', t => {
+    const outer = signal(0)
+    const inner = signal(0)
+    const seen:number[] = []
+    let made:undefined|(() => void)
+    const stop = effect(() => {
+        outer.value
+        untracked(() => {
+            made ||= effect(() => { seen.push(inner.value) })
+        })
+    })
+    outer.value = 1
+    stop()
+    inner.value = 1
+    t.deepEqual(seen, [0, 1], 'it outlives the effect it was made in')
+    made!()
+})
+
+test('region: a re-run disposes its bindings and inner regions', t => {
+    const show = signal(true)
+    const label = signal('a')
+    let reads = 0
+    const box = document.createElement('div')
+    const stop = mount(box, bhtml`<div>${() => show.value ?
+        bhtml`<p title=${label}>${() => { reads++; return label.value }}</p>` :
+        null}</div>`)
+    const p = box.querySelector('p')!
+    show.value = false
+    reads = 0
+    label.value = 'b'
+    t.equal(p.getAttribute('title'), 'a', 'no stale attribute write')
+    t.equal(p.textContent, 'a', 'no stale text write')
+    t.equal(reads, 0, 'the inner region did not run')
+    stop()
+})
+
+test('signal API: effect runs, cleans up and disposes', t => {
+    const a = signal(1)
+    const log:string[] = []
+    const stop = effect(() => {
+        const v = a.value
+        log.push(`run ${v}`)
+        return () => log.push(`clean ${v}`)
+    })
+    a.value = 2
+    stop()
+    a.value = 3
+    t.deepEqual(log, ['run 1', 'clean 1', 'run 2', 'clean 2'])
+})
+
+test('signal API: batch runs dependent effects once', t => {
+    const a = signal(1)
+    const b = signal(1)
+    const sums:number[] = []
+    const stop = effect(() => { sums.push(a.value + b.value) })
+    const out = batch(() => {
+        a.value = 2
+        b.value = 3
+        return 'done'
+    })
+    t.equal(out, 'done', 'returns what the callback returns')
+    t.deepEqual(sums, [2, 5], 'one run for the two writes')
+    try {
+        batch(() => { throw new Error('x') })
+    } catch {}
+    a.value = 10
+    t.deepEqual(sums, [2, 5, 13], 'a thrown batch is still closed')
+    stop()
+})
+
+test('signal API: untracked and peek do not subscribe', t => {
+    const a = signal(1)
+    const b = signal(1)
+    const c = signal(1)
+    let runs = 0
+    const stop = effect(() => {
+        runs++
+        a.value
+        untracked(() => b.value)
+        c.peek()
+    })
+    b.value = 2
+    c.value = 2
+    t.equal(runs, 1, 'neither read subscribed')
+    a.value = 2
+    t.equal(runs, 2, 'the tracked read did')
+    stop()
+})
+
 import './preact-browser.js'
+
+/** A component showing its number prop, for thunk-in-prop-hole tests. */
+function thunkComp (tag:string) {
+    return define(tag)
+        .withProps(p => ({ count: p.number() }))
+        .withRefs(r => ({ out: r.one<HTMLElement>() }))
+        .render(({ props }) => bhtml`<b data-ref="out">${props.count}</b>`)
+        .setup(ctx => {
+            const { out } = ctx.refs
+            ctx.effect(() => {
+                out.textContent = String(ctx.props.count.value)
+            })
+        })
+}
+
+test('thunk prop: a created host follows what the thunk reads', t => {
+    const El = thunkComp('test-thunk-create')
+    const box = adoptBox('')
+    const n = signal(3)
+    const stop = mount(box, bhtml`<${El} count=${() => n.value * 10} />`)
+    const host = box.firstElementChild as InstanceType<typeof El>
+    t.equal(host.count, 30, 'the prop holds the thunk result')
+    n.value = 4
+    t.equal(host.count, 40, 'the prop updates')
+    t.equal(host.textContent, '40', 'the component reacted')
+    stop()
+    box.remove()
+})
+
+test('thunk prop: an adopted host follows what the thunk reads', t => {
+    const El = thunkComp('test-thunk-adopt')
+    const box = adoptBox('<test-thunk-adopt count="30">' +
+        '<b data-ref="out">30</b></test-thunk-adopt>')
+    const n = signal(3)
+    const stop = mount(box, bhtml`<${El} count=${() => n.value * 10} />`)
+    const host = box.firstElementChild as InstanceType<typeof El>
+    t.equal(host.count, 30, 'the prop holds the thunk result')
+    t.equal(host.textContent, '30', 'the component shows the result')
+    n.value = 4
+    t.equal(host.textContent, '40', 'the component reacted')
+    stop()
+    box.remove()
+})
+
+test('thunk prop: a host kept by a region is bound to the new thunk', t => {
+    const El = thunkComp('test-thunk-patch')
+    const box = adoptBox('')
+    const factor = signal(10)
+    const n = signal(3)
+    const stop = mount(box, bhtml`<div>${() => {
+        const f = factor.value
+        return bhtml`<${El} count=${() => n.value * f} />`
+    }}</div>`)
+    const host = box.querySelector('test-thunk-patch') as
+        InstanceType<typeof El>
+    factor.value = 100
+    t.equal(box.querySelector('test-thunk-patch'), host, 'same host')
+    t.equal(host.count, 300, 'the prop holds the new thunk result')
+    t.equal(host.textContent, '300', 'the component reacted')
+    n.value = 5
+    t.equal(host.textContent, '500', 'and keeps updating')
+    stop()
+    box.remove()
+})

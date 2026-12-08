@@ -17,7 +17,7 @@ export const Badge = define('hydra-badge')
     .setup(ctx => {
         ctx.effect(() => {
             // the server already rendered the label; write only on a change
-            const label = ctx.props.label()
+            const label = ctx.props.label.value
             const text = ctx.refs.text
             if (text.textContent !== label) text.textContent = label
         })

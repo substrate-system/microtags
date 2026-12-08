@@ -2,7 +2,7 @@
 import { createServer, type Server } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { join, normalize, extname } from 'node:path'
-import { chromium } from 'playwright'
+import { chromium, type Browser } from 'playwright'
 
 /**
  * Standalone runner for the import-map test. The existing tapout pipeline
@@ -15,7 +15,8 @@ import { chromium } from 'playwright'
 type Result = { name:string; ok:boolean }
 
 const ROOT = process.cwd()
-const PAGE = '/test/importmap/index.html'
+// one page per min bundle
+const PAGES = ['index.html', 'preact.html']
 const TIMEOUT = 15_000
 
 const MIME:Record<string, string> = {
@@ -58,52 +59,66 @@ function startServer ():Promise<{ server:Server; port:number }> {
     })
 }
 
+async function runPage (
+    browser:Browser,
+    url:string
+):Promise<number> {
+    const pageErrors:string[] = []
+
+    const page = await browser.newPage()
+    page.on('pageerror', err => pageErrors.push(err.message))
+    page.on('console', msg => {
+        if (msg.type() === 'error') pageErrors.push(msg.text())
+    })
+
+    console.log(`# ${url}`)
+    await page.goto(url)
+
+    try {
+        await page.waitForFunction(
+            () => (window as any).testsFinished === true,
+            undefined,
+            { timeout: TIMEOUT }
+        )
+    } catch {
+        console.error('# import-map test did not finish in time')
+        for (const e of pageErrors) console.error('# ' + e)
+        return 1
+    }
+
+    const results:Result[] = await page.evaluate(
+        () => (window as any).__IMPORTMAP_RESULTS__ ?? []
+    )
+
+    console.log('TAP version 13')
+    console.log(`1..${results.length}`)
+    let pass = 0
+    results.forEach((r, i) => {
+        console.log(`${r.ok ? 'ok' : 'not ok'} ${i + 1} - ${r.name}`)
+        if (r.ok) pass++
+    })
+    console.log(`# tests ${results.length}`)
+    console.log(`# pass ${pass}`)
+    console.log(`# fail ${results.length - pass}`)
+
+    const failed = results.length === 0 || pass !== results.length
+    if (failed) {
+        for (const e of pageErrors) console.error('# ' + e)
+    }
+    return failed ? 1 : 0
+}
+
 async function main ():Promise<number> {
     const { server, port } = await startServer()
     const browser = await chromium.launch()
-    const pageErrors:string[] = []
 
     try {
-        const page = await browser.newPage()
-        page.on('pageerror', err => pageErrors.push(err.message))
-        page.on('console', msg => {
-            if (msg.type() === 'error') pageErrors.push(msg.text())
-        })
-
-        await page.goto(`http://127.0.0.1:${port}${PAGE}`)
-
-        try {
-            await page.waitForFunction(
-                () => (window as any).testsFinished === true,
-                undefined,
-                { timeout: TIMEOUT }
-            )
-        } catch {
-            console.error('# import-map test did not finish in time')
-            for (const e of pageErrors) console.error('# ' + e)
-            return 1
+        let code = 0
+        for (const name of PAGES) {
+            const url = `http://127.0.0.1:${port}/test/importmap/${name}`
+            if (await runPage(browser, url)) code = 1
         }
-
-        const results:Result[] = await page.evaluate(
-            () => (window as any).__IMPORTMAP_RESULTS__ ?? []
-        )
-
-        console.log('TAP version 13')
-        console.log(`1..${results.length}`)
-        let pass = 0
-        results.forEach((r, i) => {
-            console.log(`${r.ok ? 'ok' : 'not ok'} ${i + 1} - ${r.name}`)
-            if (r.ok) pass++
-        })
-        console.log(`# tests ${results.length}`)
-        console.log(`# pass ${pass}`)
-        console.log(`# fail ${results.length - pass}`)
-
-        const failed = results.length === 0 || pass !== results.length
-        if (failed) {
-            for (const e of pageErrors) console.error('# ' + e)
-        }
-        return failed ? 1 : 0
+        return code
     } finally {
         await browser.close()
         await new Promise<void>(resolve => server.close(() => resolve()))

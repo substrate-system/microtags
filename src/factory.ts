@@ -1,4 +1,9 @@
-import { signal } from './reactivity.js'
+import {
+    signal,
+    isSignal,
+    asSignal,
+    type Callable,
+} from './reactivity.js'
 import { runAll } from './util.js'
 import { makeSetupContext } from './setup-context.js'
 import {
@@ -13,6 +18,7 @@ import type {
     ContextToken,
     RefDef,
     FormLifecycleHandlers,
+    ReadonlySignal,
 } from './types.js'
 
 /**
@@ -101,7 +107,7 @@ export function factory<Props extends FactoryProps = FactoryProps> (
 
         _props:Record<string, Signal<unknown>> = {}
         // Per prop: the external signal assigned to the accessor, if any.
-        _bound:Record<string, Signal<Signal<unknown>|undefined>> = {}
+        _bound:Record<string, Callable<ReadonlySignal<unknown>|undefined>> = {}
         _cleanups:(() => void)[] = []
         // Connected and set up, not yet torn down.
         _live = false
@@ -116,20 +122,20 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             }
             for (const [name, coercer] of Object.entries(propDefs)) {
                 const own = signal(coercer(null))
-                const bound = signal<Signal<unknown>|undefined>(undefined)
+                const bound = signal<ReadonlySignal<unknown>|undefined>(undefined)
                 this._bound[name] = bound
                 // Reads go through the bound signal when one is set,
                 // so setup's prop signal tracks it. A bound prop is
                 // owned by the parent, so writing it here throws.
-                this._props[name] = ((...args:unknown[]) => {
+                this._props[name] = asSignal(((...args:unknown[]) => {
                     const ext = bound()
-                    if (!args.length) return ext ? ext() : own()
+                    if (!args.length) return ext ? ext.value : own()
                     if (ext) {
                         throw new Error(`${this.localName}: prop "${name}"` +
                             ' is bound and read-only; emit an event instead')
                     }
                     own(args[0])
-                }) as Signal<unknown>
+                }) as Callable<unknown>)
                 // Pick up a property set before the upgrade; it
                 // shadows the prototype accessor until removed.
                 if (Object.prototype.hasOwnProperty.call(this, name)) {
@@ -152,7 +158,7 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             for (const [name, coercer] of Object.entries(propDefs)) {
                 const attrVal = this.getAttribute(name)
                 if (attrVal !== null && !this._bound[name]()) {
-                    (this._props[name] as Signal<unknown>)(coercer(attrVal))
+                    this._props[name].value = coercer(attrVal)
                 }
             }
 
@@ -167,7 +173,7 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                     const token = ctxDefs[key]
                     if (!token) return undefined
                     const sig = resolveContextSignal(this, token)
-                    return sig ? sig() : undefined
+                    return sig?.value
                 },
                 has: (_target, key) => {
                     if (typeof key !== 'string') return false
@@ -242,7 +248,7 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                 this._props[name] !== undefined &&
                 !this._bound[name]()
             ) {
-                (this._props[name] as Signal<unknown>)(coercer(next))
+                this._props[name].value = coercer(next)
             }
         }
 
@@ -294,17 +300,17 @@ export function factory<Props extends FactoryProps = FactoryProps> (
         }
     }
 
-    // One accessor per prop. A function value is taken to be a signal
-    // and bound; anything else unbinds and writes the prop.
+    // One accessor per prop. A signal is bound; anything else, functions
+    // included, unbinds and writes the prop.
     for (const name of Object.keys(propDefs)) {
         Object.defineProperty(MicrotagElement.prototype, name, {
-            get (this:MicrotagElement) { return this._props[name]() },
+            get (this:MicrotagElement) { return this._props[name].value },
             set (this:MicrotagElement, v:unknown) {
-                if (typeof v === 'function') {
-                    this._bound[name](v as Signal<unknown>)
+                if (isSignal(v)) {
+                    this._bound[name](v)
                 } else {
                     this._bound[name](undefined)
-                    this._props[name](v)
+                    this._props[name].value = v
                 }
             },
             configurable: true,
@@ -322,6 +328,10 @@ export function factory<Props extends FactoryProps = FactoryProps> (
 export const bindProp = <
     H extends HTMLElement,
     K extends Exclude<keyof H, keyof HTMLElement>,
-> (host:H, name:K, source:() => H[K]):void => {
+> (
+    host:H,
+    name:K,
+    source:ReadonlySignal<H[K]>
+):void => {
     (host as any)[name] = source
 }

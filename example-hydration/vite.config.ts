@@ -53,6 +53,10 @@ export default defineConfig(({ isSsrBuild }) => ({
                 replacement: resolve(root, 'src/index.ts'),
             },
             {
+                find: /^microtags\/signals\/alien$/,
+                replacement: resolve(root, 'src/signals/alien.ts'),
+            },
+            {
                 // injected by the stripping plugin for kept render links
                 find: /^microtags\/render-support$/,
                 replacement: resolve(root, 'src/render-support.ts'),

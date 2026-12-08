@@ -1,4 +1,4 @@
-import { signal } from './reactivity.js'
+import { signal, asSignal } from './reactivity.js'
 import type { ContextToken, Signal } from './types.js'
 
 // Provider storage: element -> (contextId -> Signal)
@@ -32,10 +32,9 @@ export function provide<T> (
 
     const existing = map.get(token.id) as Signal<T> | undefined
     if (existing) {
-        existing(value)
+        existing.value = value
     } else {
-        const sig = signal(value) as unknown as Signal<T>
-        map.set(token.id, sig as Signal<unknown>)
+        map.set(token.id, asSignal<unknown>(signal<unknown>(value)))
     }
 
     notifyPending(token.id)

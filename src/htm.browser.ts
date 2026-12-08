@@ -1,5 +1,12 @@
 import htm from 'htm'
-import { effect, effectScope, untracked } from './reactivity.js'
+import {
+    effect,
+    effectScope,
+    untracked,
+    isSignal,
+    read,
+} from './reactivity.js'
+import { thunkSignal } from './brand.js'
 import type { MicrotagElementClass } from './builders.js'
 import { register } from './render-support.js'
 import type { PropDef } from './types.js'
@@ -86,8 +93,13 @@ function _isEvent (k:string, v:unknown):boolean {
 // `setAttribute` throw.
 const _ATTR = /^[a-z_:][-\w:.]*$/i
 
+// A signal, or a function (a thunk), is reactive.
+function _live (v:unknown):boolean {
+    return typeof v === 'function' || isSignal(v)
+}
+
 function _read (v:unknown):unknown {
-    return typeof v === 'function' ? untracked(v as () => unknown) : v
+    return _live(v) ? untracked(() => read(v)) : v
 }
 
 function _renderLink (type:Comp):Comp['render'] {
@@ -123,7 +135,7 @@ function _str (c:unknown):string {
     if (c == null || c === false) return ''
     if (Array.isArray(c)) return c.map(_str).join('')
     if (_isMarkup(c)) return String(c)
-    if (typeof c === 'function') return _str(_read(c))
+    if (_live(c)) return _str(_read(c))
     if (typeof c !== 'object' || !('t' in c)) {
         return _escHtml(String(c))
     }
@@ -179,8 +191,8 @@ const _htm = htm.bind(h)
 
 /**
  * Tagged template for HTML. In the browser it returns a description
- * of nodes for `mount`, which binds the reactive parts: a function in
- * a hole (such as a signal) updates the DOM when it changes, and an
+ * of nodes for `mount`, which binds the reactive parts: a signal or
+ * function in a hole updates the DOM when what it reads changes, and an
  * `on*` prop holding a function becomes an event listener. Strings
  * are inserted as text; use `raw` for trusted HTML.
  *
@@ -276,6 +288,9 @@ function _items (c:unknown, out:unknown[] = []):unknown[] {
         // a node description, else HTML (`raw`, or server markup)
         if (c._n) _items(c._n, out)
         else out.push(..._parse(String(c)).childNodes)
+    } else if (isSignal(c)) {
+        // a region, like a function
+        out.push(() => c.value)
     } else if (
         typeof c === 'object' && !(c instanceof Node) && 'p' in c &&
         typeof (c as VNode).t !== 'string' &&
@@ -318,10 +333,10 @@ function _bindEl (
             _listen(el, k, v, offs)
         } else if (!_ATTR.test(k)) {
             continue
-        } else if (typeof v === 'function') {
+        } else if (_live(v)) {
             let first = adopt
             effect(() => {
-                _setAttr(el, k, (v as () => unknown)(), first)
+                _setAttr(el, k, read(v), first)
                 first = false
             })
         } else if (!adopt || _ctl(el, k)) {
@@ -343,8 +358,12 @@ function _bindHost (
         if (_isEvent(k, v)) {
             _listen(host, k, v, offs)
         } else if (declared.has(k)) {
-            // a signal makes the prop read through to it
-            (host as unknown as Record<string, unknown>)[k] = v
+            // a signal makes the prop read through to it, and so does
+            // a thunk, handed over in a signal's shape
+            (host as unknown as Record<string, unknown>)[k] =
+                typeof v === 'function' ?
+                    thunkSignal(v as () => unknown) :
+                    v
         } else if (k === 'key') {
             _setAttr(host, k, _read(v), adopt)
         }

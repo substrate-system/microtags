@@ -34,7 +34,8 @@ An attribute-backed prop is read from the host's HTML attribute of the same
 name; a property-only prop is set from JavaScript only. Every prop also has
 a property accessor on the host: assigning a plain value writes the prop,
 and assigning a signal makes the prop read through to that signal
-(`bindProp` does this with the signal's type checked). Once a
+(`bindProp` does this with the signal's type checked). A function in a
+templater's prop hole is bound the same way. Once a
 signal is assigned, the attribute is no longer updated and does not
 reflect the current value. A bound prop is read-only inside the
 component: writing it from `setup` throws, so the component emits an
@@ -95,6 +96,21 @@ level the browser rebuilds the serialized state and mounts the same page
 over the server-rendered DOM, adopting it.
 _Avoid_: mounting, rendering, upgrading (the browser's term for the
 mechanism, not the intent)
+
+### Reactivity
+
+**Signal**:
+A reactive value read and written through its `value` property. Reading
+`value` inside an effect subscribes the effect to it. Props, provided
+contexts, and template holes all take signals.
+_Avoid_: atom, store, observable
+
+**Signal engine**:
+The signals library that creates signals and runs effects: alien-signals
+or Preact signals. The main entry runs on alien-signals; the generic
+entries run on whichever library is passed in. One page has one engine.
+_Avoid_: adapter (that is `toPreact`), provider (that is provided
+context), backend
 
 ### Rendering markup
 

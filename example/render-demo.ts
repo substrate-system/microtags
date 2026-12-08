@@ -1,6 +1,6 @@
-import { signal } from 'alien-signals'
 import { define } from '../src/index.js'
 import { render, renderList } from '../src/render.js'
+import { signal } from './signals.js'
 
 /**
  * Demonstrates keyed rendering -- preserves DOM state.
@@ -43,7 +43,7 @@ export const RenderDemo = define('render-demo')
         // re-run constantly. Surviving one re-render could be luck; surviving
         // a tick every second proves the nodes are reused, not recreated.
         const ticks = signal(0)
-        const timer = setInterval(() => ticks(ticks() + 1), 1000)
+        const timer = setInterval(() => { ticks.value++ }, 1000)
         ctx.onCleanup(() => clearInterval(timer))
 
         // Keyed list. Re-runs on every tick and every shuffle. On a pure
@@ -51,9 +51,9 @@ export const RenderDemo = define('render-demo')
         // touches nothing. On a shuffle the keys are stable, so each <li>
         // is moved into place with its <input> intact.
         ctx.effect(() => {
-            ticks()  // subscribe so a tick forces this effect to re-run
+            ticks.value  // subscribe, so a tick re-runs this effect
             renderList<Row, HTMLLIElement>(ctx.refs.list, ctx.refs.rowTemplate, {
-                data: rows(),
+                data: rows.value,
                 key: row => row.id,
                 update: (el, row) => {
                     el.querySelector('.label')!.textContent = row.label
@@ -66,7 +66,7 @@ export const RenderDemo = define('render-demo')
         // second, but the scratch <input> keeps its focus and text.
         ctx.effect(() => {
             render<number, HTMLElement>(ctx.refs.summary, ctx.refs.summaryTpl, {
-                data: ticks(),
+                data: ticks.value,
                 update: (el, n) => {
                     el.querySelector('.tick')!.textContent = String(n)
                 },
@@ -76,8 +76,8 @@ export const RenderDemo = define('render-demo')
         // Reorder the data without changing any keys. The row you are
         // editing rotates to its new position carrying its input value.
         ctx.on(ctx.refs.shuffle, 'click', () => {
-            const next = rows().slice()
+            const next = rows.value.slice()
             next.push(next.shift()!)
-            rows(next)
+            rows.value = next
         })
     })

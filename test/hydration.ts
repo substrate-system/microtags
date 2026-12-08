@@ -75,7 +75,7 @@ test('GET /example-hydration/ returns a complete html page', async t => {
 
 /** The whole document the server would send for `state`. */
 function render (state:AppState):string {
-    const body = pageFor(state.route())(state)
+    const body = pageFor(state.route.value)(state)
     return assemble(
         scaffold,
         String(Layout(state, body)),

@@ -31,7 +31,7 @@ const payload = document.getElementById(STATE_ID)?.textContent
 const state = State(payload ? JSON.parse(payload) : {})
 const root = document.getElementById('root')
 if (!root) throw new Error('no #root element')
-mount(root, Layout(state, pageFor(state.route())(state)))
+mount(root, Layout(state, pageFor(state.route.value)(state)))
 
 function assert (
     name:string,

@@ -5,7 +5,9 @@
 // Never imports render support. See ADR-010.
 import { h, type VNode } from 'preact'
 import { useRef } from 'preact/hooks'
+import { isSignal } from './brand.js'
 import {
+    propValues,
     splitProps,
     type EventMap,
     type PreactComponent,
@@ -31,6 +33,28 @@ interface State {
     inner?:{ readonly __html:string }
 }
 
+const wrapped = new WeakMap<object, object>()
+
+/**
+ * Stand in for a signal in the host's vnode props. `@preact/signals`
+ * takes over a DOM prop that is one of its own signals and writes plain
+ * values to the host, which would unbind the prop. This carries what a
+ * host reads from a bound signal (`brand` and `value`) without the
+ * class. One per signal, so a re-render does not rebind.
+ */
+const hide = (v:unknown):unknown => {
+    if (!isSignal(v)) return v
+    let w = wrapped.get(v)
+    if (!w) {
+        w = {
+            brand: (v as { brand?:symbol }).brand,
+            get value () { return v.value },
+        }
+        wrapped.set(v, w)
+    }
+    return w
+}
+
 /**
  * Wrap a microtags element class as a Preact component. Preact owns the
  * host and its attributes; the element owns the host's children.
@@ -43,7 +67,8 @@ export function toPreact<
     return (props:Record<string, unknown>):VNode<any> => {
         const { own, on, rest } = splitProps(El, events, props)
         const s = useRef<State>({ live: false, html: '' }).current!
-        const vprops:Record<string, unknown> = { ...rest, ...own }
+        const vprops:Record<string, unknown> = { ...rest }
+        for (const k in own) vprops[k] = hide(own[k])
         for (const k in on) vprops['on' + k] = on[k]
         // Preact reads `__html` only outside hydration: on a client-only
         // mount (before the ref below runs), when the element's render
@@ -56,20 +81,23 @@ export function toPreact<
                     for (const k in rest) {
                         if (rest[k] != null) extra[k] = String(rest[k])
                     }
-                    s.html = El.renderParts(own, { attrs: extra }).html
+                    s.html = El.renderParts(
+                        propValues(own), { attrs: extra }
+                    ).html
                 }
                 return s.html
             },
         }
         // A fresh ref per render runs on every commit. Preact skips
         // non-function props while hydrating and later skips a value
-        // equal to the hydrated one, so assign any the host lacks.
+        // equal to the hydrated one, and it never assigns an `on*`
+        // name, so assign any the host lacks.
         vprops.ref = (el:Record<string, unknown>|null) => {
             if (!el) return
             s.live = true
             for (const k in own) {
-                const v = own[k]
-                if (typeof v !== 'function' && el[k] !== v) el[k] = v
+                const v = vprops[k]
+                if (el[k] !== v) el[k] = v
             }
         }
         return h(El.TAG, vprops)

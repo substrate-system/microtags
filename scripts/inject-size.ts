@@ -13,6 +13,16 @@ const MARKERS:[string, string, string][] = [
         '<!-- size:preact -->',
         '<!-- /size:preact -->',
     ],
+    [
+        'microtags/bundle',
+        '<!-- size:bundle -->',
+        '<!-- /size:bundle -->',
+    ],
+    [
+        'microtags/bundle/preact',
+        '<!-- size:bundle-preact -->',
+        '<!-- /size:bundle-preact -->',
+    ],
 ]
 
 const json = execSync('size-limit --json', { encoding: 'utf8' })

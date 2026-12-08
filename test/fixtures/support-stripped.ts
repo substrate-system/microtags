@@ -8,6 +8,6 @@ export const Counter = define('support-stripped')
     .render(({ props }) => `<button data-ref="btn">${props.count}</button>`)
     .setup(ctx => {
         ctx.refs.btn.addEventListener('click', () => {
-            ctx.props.count(ctx.props.count() + 1)
+            ctx.props.count.value++
         })
     })

@@ -3,6 +3,8 @@
 // render support. See ADR-010.
 import type { FunctionComponent } from 'preact'
 import type { RenderParts } from './builders.js'
+import { isSignal } from './brand.js'
+import type { ReadonlySignal } from './types.js'
 
 /**
  * The part of a microtags element class the adapter reads. Any class
@@ -43,13 +45,19 @@ export type DeclaredProps<C> =
         Partial<P> :
         never
 
+/** The declared props, each taking its value or a signal of it. */
+type BindableProps<C> =
+    C extends { renderParts?:(props:infer P, ...a:any[]) => any } ?
+        { [K in keyof P]?:P[K] | ReadonlySignal<P[K]> } :
+        never
+
 /**
  * Props of the Preact component `toPreact` returns: the declared
- * props, one callback per mapped event, passthrough host attributes,
+ * props (each a value or a signal to bind), one callback per mapped event, passthrough host attributes,
  * and no children.
  */
 export type PreactProps<C, E extends EventMap = Record<never, never>> =
-    DeclaredProps<C> &
+    BindableProps<C> &
     { [K in keyof E]?:(ev:CustomEvent) => void } &
     PassthroughProps &
     { children?:never }
@@ -66,6 +74,18 @@ export interface SplitProps {
     on:Record<string, unknown>
     /** passthrough host attributes */
     rest:Record<string, unknown>
+}
+
+/** The declared props with each signal replaced by its current value. */
+export function propValues (
+    own:Record<string, unknown>
+):Record<string, unknown> {
+    const values:Record<string, unknown> = {}
+    for (const k in own) {
+        const v = own[k]
+        values[k] = isSignal(v) ? v.peek() : v
+    }
+    return values
 }
 
 /**

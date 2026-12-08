@@ -1,4 +1,4 @@
-import { effect, peek } from './reactivity.js'
+import { effect, read } from './reactivity.js'
 import { resolveContextSignal } from './context.js'
 import type {
     SetupContext,
@@ -8,6 +8,7 @@ import type {
     ContextToken,
     BindOptions,
     FormLifecycleHandlers,
+    ReadonlySignal,
 } from './types.js'
 
 /**
@@ -31,7 +32,7 @@ export function makeSetupContext<
         refs,
         contexts,
 
-        peek,
+        peek: sig => sig.peek(),
 
         on (target, type, handler, options?) {
             target.addEventListener(
@@ -69,7 +70,7 @@ export function makeSetupContext<
         },
 
         bind<T> (
-            source:Signal<T>,
+            source:Signal<T>|ReadonlySignal<T>|(() => T),
             control:Element,
             opts?:BindOptions
         ) {
@@ -94,8 +95,7 @@ export function makeSetupContext<
 
             if (event) {
                 const handler = () => {
-                    const writable = source as Signal<unknown>
-                    writable(el[boundProp])
+                    (source as Signal<unknown>).value = el[boundProp]
                 }
                 control.addEventListener(event, handler)
                 cleanups.push(() => {
@@ -104,7 +104,7 @@ export function makeSetupContext<
             }
 
             const dispose = effect(() => {
-                el[boundProp] = source()
+                el[boundProp] = read(source)
             })
             cleanups.push(dispose)
         },
@@ -115,7 +115,7 @@ export function makeSetupContext<
 
         consume<T> (token:ContextToken<T>):T | undefined {
             const sig = resolveContextSignal(host, token)
-            return sig ? sig() : undefined
+            return sig?.value
         },
     }
     if (internals) {

@@ -6,7 +6,7 @@ consume these and `CONTEXT.md` for the project glossary.
 
 | # | Decision | Date |
 |---|----------|------|
-| [ADR-001](ADR-001-alien-signals-for-reactivity.md) | alien-signals as the reactivity primitive | 2026-06-28 |
+| [ADR-001](ADR-001-alien-signals-for-reactivity.md) | alien-signals as the reactivity primitive (superseded by ADR-013) | 2026-06-28 |
 | [ADR-002](ADR-002-no-shadow-dom.md) | No Shadow DOM | 2026-06-28 |
 | [ADR-003](ADR-003-standard-schema-for-prop-validation.md) | Standard Schema for prop validation | 2026-06-28 |
 | [ADR-004](ADR-004-client-bundle-size-outranks-ergonomics.md) | Client bundle size outranks API ergonomics | 2026-07-25 |
@@ -18,6 +18,7 @@ consume these and `CONTEXT.md` for the project glossary.
 | [ADR-010][adr-010] | Preact owns the host, the element owns its children | 2026-11-08 |
 | [ADR-011][adr-011] | Core renders an empty host with a kept render link (amends ADR-010) | 2026-11-10 |
 | [ADR-012][adr-012] | Form-associated custom elements | 2026-11-24 |
+| [ADR-013][adr-013] | Pluggable signal engine (supersedes ADR-001) | 2026-11-30 |
 
 [adr-006]: ADR-006-hono-html-scaffold.md
 [adr-007]: ADR-007-client-templater.md
@@ -26,3 +27,4 @@ consume these and `CONTEXT.md` for the project glossary.
 [adr-010]: ADR-010-preact-adapter-ownership-split.md
 [adr-011]: ADR-011-core-renders-empty-host.md
 [adr-012]: ADR-012-form-associated-components.md
+[adr-013]: ADR-013-pluggable-signal-engine.md

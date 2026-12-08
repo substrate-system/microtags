@@ -1,6 +1,6 @@
-import { signal, startBatch, endBatch } from 'alien-signals'
 import { z } from 'zod'
 import { define } from '../src/index.js'
+import { signal, batch } from './signals.js'
 
 /**
  * A form that validates its email field with Zod on the client.
@@ -32,17 +32,17 @@ export const SubscribeForm = define('subscribe-form')
         ctx.bind(value, ctx.refs.input)
 
         // best practice: only reveal errors after the first blur
-        ctx.on(ctx.refs.input, 'blur', () => touched(true))
+        ctx.on(ctx.refs.input, 'blur', () => { touched.value = true })
 
         // single effect derives all DOM from the two signals. `message`
         // is computed in the !success branch so TypeScript narrows
         // `result` to the failure variant (result.error).
         ctx.effect(() => {
-            const result = Email.safeParse(value())
+            const result = Email.safeParse(value.value)
             const message = result.success ?
                 '' :
                 result.error.issues[0].message
-            const showError = touched() && !result.success
+            const showError = touched.value && !result.success
 
             ctx.refs.submit.disabled = !result.success
             ctx.refs.input.setAttribute('aria-invalid', String(showError))
@@ -53,11 +53,11 @@ export const SubscribeForm = define('subscribe-form')
         ctx.on(ctx.refs.form, 'submit', ev => {
             ev.preventDefault()
             // defensive: the button is already disabled when invalid
-            if (!Email.safeParse(value()).success) return
+            if (!Email.safeParse(value.value).success) return
             ctx.refs.status.textContent = 'Thanks for subscribing!'
-            startBatch()
-            value('')
-            touched(false)
-            endBatch()
+            batch(() => {
+                value.value = ''
+                touched.value = false
+            })
         })
     })

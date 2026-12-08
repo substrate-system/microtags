@@ -25,15 +25,15 @@ export const CopyBtn = define('copy-btn')
 
         ctx.on(button, 'click', async () => {
             try {
-                await navigator.clipboard.writeText(String(ctx.props.value()))
+                await navigator.clipboard.writeText(String(ctx.props.value.value))
             } catch {
                 return  // clipboard unavailable; skip the feedback
             }
 
             // When the attributes are absent the coercers yield '' and
             // NaN, so fall back to the original "Copied!" / 1000ms.
-            const success = ctx.props.success() || 'Copied!'
-            const ms = ctx.props.timeout()
+            const success = ctx.props.success.value || 'Copied!'
+            const ms = ctx.props.timeout.value
             const delay = Number.isNaN(ms) ? 1000 : ms
 
             button.textContent = success

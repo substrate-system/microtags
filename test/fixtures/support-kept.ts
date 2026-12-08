@@ -11,6 +11,6 @@ export const Counter = define('support-kept')
     )
     .setup(ctx => {
         ctx.refs.btn.addEventListener('click', () => {
-            ctx.props.count(ctx.props.count() + 1)
+            ctx.props.count.value++
         })
     })

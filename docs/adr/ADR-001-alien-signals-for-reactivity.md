@@ -2,6 +2,11 @@
 
 **Date:** 2026-06-28
 
+**Status:** Superseded by
+[ADR-013](ADR-013-pluggable-signal-engine.md): the signal engine is
+now pluggable (alien-signals or Preact signals) and signals use
+`.value`.
+
 ## Context
 
 microtags ports the builder API of nanotags, which models reactive props

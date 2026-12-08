@@ -11,16 +11,18 @@
 
 Web component helper with reactive props, automatic cleanup, and
 [no Shadow DOM](https://gomakethings.com/the-shadow-dom-is-an-antipattern/).
-Reactive via [`alien-signals`](https://github.com/stackblitz/alien-signals),
-inspired by [`nanotags`](https://github.com/psd-coder/nanotags).
+Reactive via [`alien-signals`](https://github.com/stackblitz/alien-signals)
+or [Preact signals](#signals), inspired by [`nanotags`](https://github.com/psd-coder/nanotags).
 
 This package adds some provisions for serverside rendering.
 
 | Entry | Size (min + brotli) |
 |-------|---------------------|
-| `microtags` | <!-- size -->4.23 KB<!-- /size --> |
-| `microtags/htm` | <!-- size:htm -->1.99 KB<!-- /size:htm --> |
-| `microtags/preact` | <!-- size:preact -->0.58 KB<!-- /size:preact --> |
+| `microtags` | <!-- size -->4.48 KB<!-- /size --> |
+| `microtags/htm` | <!-- size:htm -->2.05 KB<!-- /size:htm --> |
+| `microtags/preact` | <!-- size:preact -->0.76 KB<!-- /size:preact --> |
+| `microtags/bundle` (everything) | <!-- size:bundle -->8.91 KB<!-- /size:bundle --> |
+| `microtags/bundle/preact` (everything) | <!-- size:bundle-preact -->9.00 KB<!-- /size:bundle-preact --> |
 
 <details><summary><h2>Contents</h2></summary>
 
@@ -28,7 +30,11 @@ This package adds some provisions for serverside rendering.
 
 - [Install](#install)
   * [Import map](#import-map)
-  * [Pre-bundled](#pre-bundled)
+- [Signals](#signals)
+  * [Default entries](#default-entries)
+  * [Generic entries](#generic-entries)
+  * [Engine errors](#engine-errors)
+  * [Upgrading from 0.1](#upgrading-from-01)
 - [Get Started](#get-started)
   * [1. Call `.define`](#1-call-define)
   * [2. Call the `.with*` Methods](#2-call-the-with-methods)
@@ -82,6 +88,7 @@ This package adds some provisions for serverside rendering.
     + [`events` argument](#events-argument)
     + [Hydration with Preact](#hydration-with-preact)
     + [Clientside rendering with Preact](#clientside-rendering-with-preact)
+    + [Preact signals as props](#preact-signals-as-props)
   * [`microtags/build`](#microtagsbuild)
   * [`microtags/esbuild`](#microtagsesbuild)
   * [`microtags/vite`](#microtagsvite)
@@ -108,41 +115,117 @@ npm i -S microtags
 
 ### Import map
 
-No build step needed. Resolve `microtags` with an
-[import map](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap)
-and `esm.sh`.
-
+No build step needed. Load one file for your
+[signal engine](#signals). Each is a minified ES module holding the
+signals library, core, `context`, the `render` helpers, the browser
+`htm` templater and the signal API.
 
 ```html
 <script type="importmap">
 {
     "imports": {
-        "microtags": "https://esm.sh/microtags"
+        "microtags/bundle": "https://cdn.jsdelivr.net/npm/microtags/dist/bundle/index.min.js"
     }
 }
 </script>
 
 <script type="module">
-    import { define } from 'microtags'
+    import { define, html, mount, signal } from 'microtags/bundle'
 </script>
 ```
 
-Subpaths follow the same URL pattern: `microtags/context`, `microtags/render`.
+For Preact signals, map and import `microtags/bundle/preact`
+(`dist/bundle/preact.min.js`) the same way.
 
-### Pre-bundled
+Create signals with the `signal`, `computed`, `effect`, `batch` and
+`untracked` exported by the file you loaded; no setup call is needed. A
+signal from another copy of the library does not update components. In
+particular, if the page also loads `@preact/signals` from a CDN, that is
+a second copy: use the signal API from `microtags/bundle/preact`.
 
-This package exposes `microtags/min`, which is a single self-contained file
-with `alien-signals` inlined.
+`microtags/min/alien` (`dist/min/alien.min.js`) and
+`microtags/min/preact` (`dist/min/preact.min.js`) are minified builds of
+`microtags/signals/alien` and `microtags/signals/preact`. They export
+only `signals(lib)`; the page supplies the library and the rest of
+microtags.
 
-```html
-<script type="importmap">
-{
-    "imports": {
-        "microtags": "https://cdn.jsdelivr.net/npm/microtags/dist/index.min.js"
-    }
-}
-</script>
+## Signals
+
+A signal is read and written via property `.value`. Method `peek()` reads it
+without subscribing the running effect.
+
+```ts
+count.value        // read
+count.value = 1    // write
+count.peek()       // read without subscribing
 ```
+
+A page runs on one **signal engine**, alien-signals or Preact signals.
+Component code is the same on both.
+
+### Default entries
+
+`microtags`, `microtags/context` and `microtags/htm` have alien-signals
+built in and need no setup. To create your own signals, hand the library
+to `signals`:
+
+```ts
+// signals.ts
+import * as alien from 'alien-signals'
+import { signals } from 'microtags/signals/alien'
+
+export const {
+    signal,
+    computed,
+    effect,
+    batch,
+    untracked,
+} = signals(alien)
+```
+
+Pass the same `alien-signals` install that microtags uses. A raw
+`alien-signals` signal (a function) is not a microtags signal.
+
+### Generic entries
+
+`microtags/generic`, `microtags/generic/context` and
+`microtags/generic/htm` have no signals library built in. They run on the
+one you register, for example Preact signals:
+
+```ts
+// signals.ts
+import * as preact from '@preact/signals'  // or '@preact/signals-core'
+import { signals } from 'microtags/signals/preact'
+
+export const {
+    signal,
+    computed,
+    effect,
+    batch,
+    untracked,
+} = signals(preact)
+```
+
+```ts
+// app.ts -- register before any component module is imported
+import './signals.js'
+import './components.js'  // these import from 'microtags/generic'
+```
+
+Components upgrade as soon as they are defined, and imports are hoisted,
+so the `signals(lib)` call belongs in its own module, imported first.
+
+On Preact signals, use the `effect` returned by `signals(lib)` rather
+than Preact's own: an effect created inside it is disposed when the outer
+one re-runs or is disposed.
+
+`signals(alien)` from `microtags/signals/alien` registers alien-signals
+for the generic entries too.
+
+The [build transform](#microtagsbuild) only strips render links from
+`define` imported from `microtags`, so a component that imports
+`microtags/generic` keeps its render link in the client bundle.
+
 
 ## Get Started
 
@@ -181,16 +264,21 @@ Method `.setup` is the terminal step in the method chain. It takes a function
 that gets called with a `context` object. This is where "hydration" happens.
 
 ```ts
+import * as alien from 'alien-signals'
+import { signals } from 'microtags/signals/alien'
+
+const { signal } = signals(alien)  // see "Signals" above
+
 myCounter
     .setup(ctx => {
-        const count = signal(ctx.props.start())
-        // `ctx.refs` are expected to be HTML elements with a matching `data-ref`
+        const count = signal(ctx.props.start.value)
+        // `ctx.refs` should be HTML elements with a matching `data-ref`
         const display = ctx.refs.display
 
         // whenever `count` changes
         ctx.effect(() => {
-            display.textContent = `Count: ${count()}`
-            display.style.color = count() < 0 ? 'red' : 'inherit'
+            display.textContent = `Count: ${count.value}`
+            display.style.color = count.value < 0 ? 'red' : 'inherit'
         })
 
         // Reflect the live count onto the copy button's `value` attribute.
@@ -198,23 +286,24 @@ myCounter
         // own signal, so it always copies the current count.
         ctx.effect(() => {
             const copy = ctx.refs.copy
-            copy.setAttribute('value', String(count()))
+            copy.setAttribute('value', String(count.value))
         })
 
         /**
          * Listen for clicks.
          */
         ctx.on(ctx.refs.inc, 'click', () => {
-            count(count() + 1)
+            count.value++
         })
 
         ctx.on(ctx.refs.dec, 'click', () => {
-            count(count() - 1)
+            count.value--
         })
     })
 ```
 
-## Full Example
+
+## Hydration Example
 
 This example expects the full HTML to already be in the DOM.
 Defining the components "hydrates" the page (adds behavior).
@@ -231,7 +320,7 @@ You would update the DOM inside `.setup`.
 
 ```ts
 import { define } from 'microtags'
-import { signal } from 'alien-signals'
+import { signal } from './signals.js'  // see "Signals" above
 
 /**
  *  - attribute-backed prop (`start`)
@@ -250,12 +339,12 @@ export const myCounter = define('my-counter')
     }))
     .setup(ctx => {
         // all event <-> state logic here
-        const count = signal(ctx.props.start())
+        const count = signal(ctx.props.start.value)
         const display = ctx.refs.display
 
         ctx.effect(() => {
-            display.textContent = `Count: ${count()}`
-            display.style.color = count() < 0 ? 'red' : 'inherit'
+            display.textContent = `Count: ${count.value}`
+            display.style.color = count.value < 0 ? 'red' : 'inherit'
         })
 
         // Reflect the live count onto the copy button's `value` attribute.
@@ -263,15 +352,15 @@ export const myCounter = define('my-counter')
         // own signal, so it always copies the current count.
         ctx.effect(() => {
             const copy = ctx.refs.copy
-            copy.setAttribute('value', String(count()))
+            copy.setAttribute('value', String(count.value))
         })
 
         ctx.on(ctx.refs.inc, 'click', () => {
-            count(count() + 1)
+            count.value++
         })
 
         ctx.on(ctx.refs.dec, 'click', () => {
-            count(count() - 1)
+            count.value--
         })
     })
 ```
@@ -320,7 +409,7 @@ define('status-badge')
     }))
     .setup(ctx => {
         ctx.effect(() => {
-            const variant = ctx.props.variant() ?? 'info'
+            const variant = ctx.props.variant.value ?? 'info'
             ctx.host.className = `badge badge-${variant}`
         })
     })
@@ -329,7 +418,7 @@ define('status-badge')
 ```html
 <status-badge variant="success">Saved</status-badge>
 
-<!-- "purple" is not in the enum, so ctx.props.variant() is undefined -->
+<!-- "purple" is not in the enum, so ctx.props.variant.value is undefined -->
 <status-badge variant="purple">Unknown</status-badge>
 ```
 
@@ -380,7 +469,7 @@ See [example/subscribe-form.ts](./example/subscribe-form.ts).
 
 ```ts
 // form input (client-side) validation
-import { signal, startBatch, endBatch } from 'alien-signals'
+import { signal, batch } from './signals.js'
 import { z } from 'zod'
 import { define } from 'microtags'
 
@@ -402,16 +491,16 @@ define('subscribe-form')
         ctx.bind(value, ctx.refs.input)
 
         // only reveal errors after the first blur
-        ctx.on(ctx.refs.input, 'blur', () => touched(true))
+        ctx.on(ctx.refs.input, 'blur', () => { touched.value = true })
 
-        // ctx.effect is alien-signals/effect with automatic/correct disposal
+        // ctx.effect is disposed with the component
         ctx.effect(() => {
             // subscribe to `value` and `touched`
-            const result = Email.safeParse(value())
+            const result = Email.safeParse(value.value)
             const message = (result.success ?
                 '' :
                 result.error.issues[0].message)
-            const showError = touched() && !result.success
+            const showError = touched.value && !result.success
 
             ctx.refs.submit.disabled = !result.success
             ctx.refs.input.setAttribute('aria-invalid', String(showError))
@@ -421,12 +510,12 @@ define('subscribe-form')
         ctx.on(ctx.refs.form, 'submit', ev => {
             // subscribe to DOM events
             ev.preventDefault()
-            if (!Email.safeParse(value()).success) return
+            if (!Email.safeParse(value.value).success) return
             ctx.refs.status.textContent = 'Thanks for subscribing!'
-            startBatch()
-            value('')
-            touched(false)
-            endBatch()
+            batch(() => {
+                value.value = ''
+                touched.value = false
+            })
         })
     })
 ```
@@ -598,11 +687,11 @@ attribute rather than setting it to `"false"`.
 }))
 ```
 
-Inside `.setup()`, every prop is a callable signal:
+Inside `.setup()`, every prop is a [signal](#signals):
 
 ```ts
-ctx.props.count()      // read
-ctx.props.count(42)    // write
+ctx.props.count.value       // read
+ctx.props.count.value = 42  // write
 ```
 
 
@@ -633,7 +722,7 @@ swallowed rather than thrown.
 ```ts
 // check for `undefined` case
 ctx.effect(() => {
-    const user = ctx.props.user()
+    const user = ctx.props.user.value
     if (!user) return
     ctx.refs.name.textContent = user.name
 })
@@ -812,7 +901,7 @@ const RatingInput = define('rating-input')
         ctx.internals.role = 'slider'
         ctx.effect(() => {
             ctx.internals.setFormValue(
-                String(ctx.props.value())
+                String(ctx.props.value.value)
             )
         })
     })
@@ -995,7 +1084,7 @@ ctx:SetupContext<Props, RefsMap<RefDefs>, ContextsMap<CtxDefs>>
 | `.peek(signal)` | `T` | Read a signal's current value without subscribing, even inside `ctx.effect`. |
 | `.on(target, type, handler, options?)` | `void` | Add a DOM event listener, auto-removed on teardown (a microtask after disconnect). |
 | `.emit(event)` / `.emit(name, detail?, options?)` | `boolean` | Dispatch a pre-built `Event` as-is, or construct and dispatch a bubbling `CustomEvent` from a name. Returns `dispatchEvent`'s result: `false` if a cancelable event had `preventDefault()` called. |
-| `.effect(fn)` | `void` | Run an alien-signals effect that auto-tracks the signals it reads. Auto-disposed on teardown. |
+| `.effect(fn)` | `void` | Run an effect that auto-tracks the signals it reads. Auto-disposed on teardown. |
 | `.bind(signal, element, options?)` | `void` | Bind a signal to a DOM element property, auto-cleaned on teardown. |
 | `.onCleanup(fn)` | `void` | Register custom teardown, run a microtask after disconnect. |
 | `.consume(token)` | `T \| undefined` | Read an optional context value published by an ancestor. See [`withContexts`](#withcontexts). |
@@ -1027,8 +1116,8 @@ auto-detected from its type:
 | Anything else, e.g. `<select>` | `value` | `change` |
 
 Passing `options` overrides the auto-detected `prop`, and replaces the
-write-back `event` -- omit `options.event` for a one-way binding. A read-only
-getter (`() => T`) is also accepted as the `signal` argument, for binding a
+write-back `event` -- omit `options.event` for a one-way binding. A computed or
+a getter (`() => T`) is also accepted as the `signal` argument, for binding a
 derived value one-way (pass it with `options` and omit `event`).
 
 ```ts
@@ -1036,7 +1125,7 @@ derived value one-way (pass it with `options` and omit `event`).
 ctx.bind(checked, ctx.refs.toggle)
 
 // one-way: push a derived value into a read-only display
-ctx.bind(() => `${count()} items`, ctx.refs.label, { prop: 'textContent' })
+ctx.bind(() => `${count.value} items`, ctx.refs.label, { prop: 'textContent' })
 ```
 
 ---
@@ -1052,16 +1141,16 @@ the prop's type, and only declared props are accepted.
 function bindProp (
     host:HTMLElement,
     name:string,  // a declared prop of `host`
-    source:() => T  // T is the prop's type
+    source:ReadonlySignal<T>  // T is the prop's type
 ):void
 ```
 
 ```ts
 import { define, bindProp } from 'microtags'
-import { computed } from 'alien-signals'
+import { computed } from './signals.js'
 
 // in a parent's setup, drive a nested host's `label` prop
-const label = computed(() => String(ctx.props.count()))
+const label = computed(() => String(ctx.props.count.value))
 bindProp(ctx.refs.badge, 'label', label)
 ```
 
@@ -1213,7 +1302,7 @@ data signal changes.
 
 ```ts
 import { define } from 'microtags'
-import { signal } from 'alien-signals'
+import { signal } from './signals.js'
 import { renderList } from 'microtags/render'
 
 type Item = { id:string; name:string; count:number }
@@ -1229,10 +1318,10 @@ define('item-list')
             { id: 'b', name: 'Bob', count: 2 },
         ])
 
-        // Re-runs on every items() change; only changed rows are touched.
+        // Re-runs when items changes; only changed rows are touched.
         ctx.effect(() => {
             renderList(ctx.refs.list, ctx.refs.row, {
-                data: items(),
+                data: items.value,
                 key: item => item.id,
                 update: (el, item) => {
                     el.querySelector('.name')!.textContent = item.name
@@ -1255,7 +1344,7 @@ XSS vector.
 
 ### `microtags/context`
 
-Cross-component context backed by alien-signals. A provider shares a value
+Cross-component context backed by signals. A provider shares a value
 with everything nested inside it; a consumer reads the value from its nearest
 provider ancestor and reacts when it changes.
 
@@ -1264,7 +1353,7 @@ on later calls, so re-providing inside an effect pushes changes to consumers.
 
 ```ts
 import { define } from 'microtags'
-import { signal } from 'alien-signals'
+import { signal } from './signals.js'
 import { createContext, provide } from 'microtags/context'
 
 const ThemeToken = createContext<string>()
@@ -1278,15 +1367,19 @@ define('theme-provider')
         const theme = signal('light')
 
         // Share with descendants; remove the entry on disconnect.
-        const cleanUp = provide(ctx.host, ThemeToken, theme())
-        ctx.onCleanup(cleanup)
+        const cleanUp = provide(ctx.host, ThemeToken, theme.peek())
+        ctx.onCleanup(cleanUp)
 
         // Re-provide on change. provide() updates the existing signal,
         // so consumers that read this value re-run.
-        ctx.effect(() => provide(ctx.host, ThemeToken, theme()))
+        ctx.effect(() => {
+            provide(ctx.host, ThemeToken, theme.value)
+        })
 
         ctx.on(ctx.refs.toggle, 'click', () => {
-            theme(theme() === 'light' ? 'dark' : 'light')
+            theme.value = theme.value === 'light' ?
+                'dark' :
+                'light'
         })
     })
 
@@ -1382,7 +1475,7 @@ signal changes:
 ```ts
 ctx.effect(() => {
     renderList(ctx.refs.list, ctx.refs.row, {
-        data: items(),
+        data: items.value,
         key: item => item.id,
         update: (el, item) => {
             el.querySelector('.name')!.textContent = item.name
@@ -1558,6 +1651,13 @@ self-closing custom elements. In a template, close a component with
 `</${MyComponent}>` or with the `htm` shorthand `<//>`, which closes
 the nearest open tag without repeating its name.
 
+**Signals and functions in holes.** A signal, or a function (a thunk),
+may sit in a child, attribute or component prop hole. The server reads it
+once. In the browser, `mount` updates the DOM, or the component's prop,
+when what it reads changes. A prop bound this way is read-only inside the
+component. An `on*` function is an event listener. To pass a function as
+the value of a component prop, return it from a thunk, `${() => format}`.
+
 #### What escaping does not cover
 
 Escaping keeps an interpolated string from becoming markup. It does not
@@ -1626,7 +1726,8 @@ element owns the host's children. See
 
 The component takes the element's declared props (typed from the class),
 one callback prop per entry in `events`, and `class`, `id`,
-`aria-*` and `data-*` props, which pass through to the host.
+`aria-*` and `data-*` props, which pass through to the host. A declared
+prop takes a value or a [signal](#signals) of it.
 
 **Server render, then hydrate.** On the server, the adapter fills the
 host with the component's own markup, so `renderToString` gives the
@@ -1683,7 +1784,7 @@ changes once the host is in the document. While hydrating, Preact
 leaves that element's children alone, so the element adopts the server
 markup. Later renders never write `innerHTML` either. Declared props
 reach the element as properties, including after `hydrate`, where
-Preact itself sets no props: the adapter assigns them once the host is
+Preact itself sets no data props: the adapter assigns them once the host is
 committed, so a prop-only value or an object arrives too.
 
 #### Clientside rendering with Preact
@@ -1726,6 +1827,33 @@ conversion to an attribute string still arrives. The adapter does not work aroun
 [`renderParts`](#builderrenderfn-options) static, which returns the
 host tag, its serialized attributes and its inner HTML separately. An
 adapter for another framework can build on the same parts.
+
+#### Preact signals as props
+
+To drive a component with the app's own `@preact/signals`, run
+microtags on the Preact [signal engine](#generic-entries): register it
+with `signals(preact)` first, and import `define` in the component
+module from `microtags/generic`. Then pass a signal straight to a
+declared prop. The component's effects re-run when the app writes it.
+The build transform does not handle `microtags/generic`, so it adds no
+render support import: a client-only `render`, as below, needs
+[`microtags/render-support`](#microtagsrender-support) imported by
+hand. A `hydrate` over server markup does not.
+
+```ts
+import './signals.js'  // calls signals(preact), see "Generic entries"
+import 'microtags/render-support'  // the client-only render needs it
+import { h, render } from 'preact'
+import { signal } from '@preact/signals'
+import { PreactNumberInput } from './preact-number-input.js'
+
+const min = signal(1)
+render(h(PreactNumberInput, { min }), document.body)
+min.value = 5  // the component sees 5
+```
+
+On the default entries, which run on alien-signals, a Preact signal in
+a prop is read once and does not update the component.
 
 ---
 
@@ -1876,14 +2004,15 @@ Both can be combined. A component is kept when either condition is met
 
 ### Reactivity primitive
 
-`nanotags` uses `nanostores` atoms; `microtags` uses `alien-signals`.
+`nanotags` uses `nanostores` atoms; `microtags` uses
+[signals](#signals).
 
-| nanotags (nanostores) | microtags (alien-signals) |
+| nanotags (nanostores) | microtags |
 |---|---|
 | `$count = atom(0)` | `const count = signal(0)` |
-| `$count.get()` | `count()` |
-| `$count.set(1)` | `count(1)` |
-| `ctx.props.$count` (store) | `ctx.props.count` (callable signal) |
+| `$count.get()` | `count.value` |
+| `$count.set(1)` | `count.value = 1` |
+| `ctx.props.$count` (store) | `ctx.props.count` (signal) |
 
 Props declared with `withProps` are signals. There is no `$` prefix convention;
 all prop names are plain identifiers.
@@ -1901,18 +2030,18 @@ ctx.effect(ctx.props.$count, count => {
 ```
 
 In `microtags`, `ctx.effect` takes a zero-argument function and tracks whichever
-signals are read inside it (the `alien-signals` model):
+signals are read inside it:
 
 ```ts
 // microtags
 ctx.effect(() => {
-    ctx.refs.display.textContent = String(ctx.props.count())
+    ctx.refs.display.textContent = String(ctx.props.count.value)
 })
 ```
 
 The read operation in `ctx.effect` subscribes to the signal, and runs on
 any signal change. A read inside an effect that you do *not* want to track has
-to go through [`peek` or `untracked`](#peek-and-untracked).
+to go through `peek()` or [`untracked`](#signals).
 In nanotags `.get()` never subscribes, so there is no equivalent.
 
 ### Refs: `r.all` instead of `r.many`

@@ -6,6 +6,7 @@
 import { h, type VNode } from 'preact'
 import './render-support.js'
 import {
+    propValues,
     splitProps,
     type EventMap,
     type PreactComponent,
@@ -45,7 +46,9 @@ export function toPreact<
         for (const k in rest) {
             if (rest[k] != null) extra[k] = String(rest[k])
         }
-        const { tag, attrs, html } = El.renderParts(own, { attrs: extra })
+        const { tag, attrs, html } = El.renderParts(
+            propValues(own), { attrs: extra }
+        )
         const vprops:Record<string, unknown> = {}
         for (const k in attrs) vprops[k] = attrs[k] === '' ? true : attrs[k]
         vprops.dangerouslySetInnerHTML = { __html: html }

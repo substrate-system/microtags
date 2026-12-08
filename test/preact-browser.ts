@@ -2,6 +2,7 @@ import { test } from '@substrate-system/tapzero'
 import { h, hydrate, render } from 'preact'
 import { define } from '../src/index.js'
 import { html } from '../src/htm.js'
+import { signal } from './engine.js'
 import { toPreact } from '../src/preact.browser.js'
 
 // Browser tests for the `microtags/preact` browser build. Hydrate
@@ -29,7 +30,7 @@ const PEl = define('preact-browser-el')
     .render(({ props }) => inner(props.count, props.label))
     .setup(ctx => {
         const { out, bump } = ctx.refs
-        ctx.effect(() => { out.textContent = String(ctx.props.count()) })
+        ctx.effect(() => { out.textContent = String(ctx.props.count.value) })
         ctx.on(bump, 'click', () => {
             ctx.emit('preact-browser-el:bump')
         })
@@ -124,7 +125,7 @@ const FAEl = define('preact-fa-el')
     .formAssociated()
     .render(({ props }) => html`<span>${props.val}</span>`)
     .setup(ctx => {
-        ctx.internals.setFormValue(ctx.props.val())
+        ctx.internals.setFormValue(ctx.props.val.value)
     })
 
 const FAC = toPreact(FAEl)
@@ -162,7 +163,7 @@ const PListEl = define('preact-browser-list')
     .setup(ctx => {
         const ul = ctx.host.querySelector('ul')!
         ctx.effect(() => {
-            ul.textContent = ctx.props.items().join(',')
+            ul.textContent = ctx.props.items.value.join(',')
         })
     })
 
@@ -182,6 +183,150 @@ test('preact browser: hydrate assigns a prop-only declared prop', t => {
     const next = ['c']
     render(h(PList, { items: next }), div)
     t.equal(el.items, next, 'a new value is assigned')
+    render(null, div)
+    div.remove()
+})
+
+/** A declared prop whose value is itself a function. */
+const PFormatEl = define('preact-browser-format')
+    .withProps(p => ({
+        format: p.prop<(n:number) => string>(n => `default ${n}`),
+    }))
+    .render(() => html`<i></i>`)
+    .setup(ctx => {
+        const out = ctx.host.querySelector('i')!
+        ctx.effect(() => {
+            out.textContent = ctx.props.format.value(1)
+        })
+    })
+
+const PFormat = toPreact(PFormatEl)
+
+test('preact browser: hydrate assigns a function-valued prop', t => {
+    const div = container()
+    div.innerHTML = PFormatEl.render({ format: String })
+    const format = (n:number) => `passed ${n}`
+    hydrate(h(PFormat, { format }), div)
+    const el = div.firstElementChild as InstanceType<typeof PFormatEl>
+    t.equal(el.format, format, 'the property holds the function')
+    t.equal(div.querySelector('i')!.textContent, 'passed 1',
+        'the element reacted to it')
+    render(null, div)
+    div.remove()
+})
+
+/**
+ * A function-valued prop that Preact does not assign itself: it takes an
+ * `on*` name for an event listener, so only the adapter can set it.
+ */
+const POnEl = define('preact-browser-on')
+    .withProps(p => ({
+        onFormat: p.prop<(n:number) => string>(n => `default ${n}`),
+    }))
+    .render(() => html`<i></i>`)
+    .setup(ctx => {
+        const out = ctx.host.querySelector('i')!
+        ctx.effect(() => {
+            out.textContent = ctx.props.onFormat.value(1)
+        })
+    })
+
+const POn = toPreact(POnEl)
+
+test('preact browser: hydrate assigns an on-named function prop', t => {
+    const div = container()
+    div.innerHTML = POnEl.render({ onFormat: String })
+    const first = (n:number) => `first ${n}`
+    hydrate(h(POn, { onFormat: first }), div)
+    const el = div.firstElementChild as InstanceType<typeof POnEl>
+    t.equal(el.onFormat, first, 'the property holds the function')
+    t.equal(div.querySelector('i')!.textContent, 'first 1',
+        'the element reacted to it')
+    const next = (n:number) => `next ${n}`
+    render(h(POn, { onFormat: next }), div)
+    t.equal(el.onFormat, next, 'a new function is assigned')
+    render(null, div)
+    div.remove()
+})
+
+/** Records each run of its prop effect, and exposes the prop. */
+let boundRuns:number[] = []
+let boundProp:{ value:number }
+
+const BoundEl = define('preact-browser-bound')
+    .withProps(p => ({ count: p.number() }))
+    .render(() => html`<i></i>`)
+    .setup(ctx => {
+        boundProp = ctx.props.count
+        ctx.effect(() => { boundRuns.push(ctx.props.count.value) })
+    })
+
+const Bound = toPreact(BoundEl)
+
+/** True when writing the component's own prop signal throws. */
+function isReadOnly (prop:{ value:number }):boolean {
+    try {
+        prop.value = prop.value + 100
+        return false
+    } catch (_e) {
+        return true
+    }
+}
+
+test('preact browser: a signal passed as a prop is bound', t => {
+    const div = container()
+    boundRuns = []
+    const count = signal(1)
+    render(h(Bound, { count }), div)
+    count.value = 4
+    count.value = 5
+    t.deepEqual(boundRuns, [1, 4, 5], 'the effect ran once per write')
+    t.ok(isReadOnly(boundProp), 'the prop is still bound after writes')
+
+    render(h(Bound, { count }), div)
+    t.deepEqual(boundRuns, [1, 4, 5], 'a re-render does not re-run it')
+    render(null, div)
+    div.remove()
+})
+
+test('preact browser: a signal prop is bound after hydrate', t => {
+    const div = container()
+    div.innerHTML = BoundEl.render({ count: 1 })
+    boundRuns = []
+    const count = signal(1)
+    hydrate(h(Bound, { count }), div)
+    count.value = 2
+    count.value = 3
+    t.deepEqual(boundRuns, [1, 2, 3], 'the effect ran once per write')
+    t.ok(isReadOnly(boundProp), 'the prop is still bound after writes')
+    render(null, div)
+    div.remove()
+})
+
+test('preact browser: a plain value replaces a signal prop', t => {
+    const div = container()
+    boundRuns = []
+    const count = signal(1)
+    render(h(Bound, { count }), div)
+    count.value = 2
+    render(h(Bound, { count: 1 }), div)
+    count.value = 9
+    const el = div.firstElementChild as InstanceType<typeof BoundEl>
+    t.equal(el.count, 1, 'the host holds the plain value')
+    render(null, div)
+    div.remove()
+})
+
+test('preact browser: client-only render reads a signal prop', t => {
+    const div = container()
+    const RowsEl = define('preact-browser-rows')
+        .withProps(p => ({ rows: p.prop<string[]>([]) }))
+        .render(({ props }) => html`<b>${props.rows.join('+')}</b>`)
+        .setup(() => {})
+    const rows = signal(['a', 'b'])
+    render(h(toPreact(RowsEl), { rows }), div)
+    t.equal(div.querySelector('b')?.textContent, 'a+b',
+        'the render function got the signal value')
     render(null, div)
     div.remove()
 })
