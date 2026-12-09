@@ -50,6 +50,7 @@ This package adds some provisions for serverside rendering.
   * [`define`](#define)
     + [`ComponentBuilder`](#componentbuilder)
   * [`builder.withProps`](#builderwithprops)
+    + [Reflected and inner props](#reflected-and-inner-props)
     + [`p.json`](#pjson)
     + [`p.schema`](#pschema)
   * [`builder.withRefs(fn)`](#builderwithrefsfn)
