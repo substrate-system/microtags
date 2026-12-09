@@ -409,8 +409,10 @@ export const _preactWrongSignal:PreactCProps = { count: _preactString }
 export const _preactUndeclared:PreactCProps = { nope: 1 }
 // @ts-expect-error fixture
 export const _preactWrongType:PreactCProps = { count: 'one' }
+// Text children are accepted, an element child is not.
+export const _preactText:PreactCProps = { children: ['Save ', 1, null] }
 // @ts-expect-error fixture
-export const _preactChildren:PreactCProps = { children: 'kid' }
+export const _preactChildren:PreactCProps = { children: { type: 'span' } }
 
 // The browser build of microtags/preact has the same type as the
 // default build. The root typecheck resolves `microtags/preact` with
@@ -437,3 +439,58 @@ export type _PreactApiSignal = Expect<
     ReturnType<ReturnType<typeof preactSignals>['signal']> extends
     core.Signal<unknown> ? true : false
 >
+
+// Host API: the object `setup` returns types the element class.
+const _apiProbe = define('mt-api-probe')
+    .withProps(p => ({ value: p.number(), label: p.string() }))
+    .setup(() => ({
+        copy: ():boolean => true,
+        get value () { return 'text' },
+    }))
+type _ApiHost = InstanceType<typeof _apiProbe>
+type _apiMethod = Expect<Equal<_ApiHost['copy'], () => boolean>>
+// A shadowed member has the API's type, not `never`
+type _apiShadow = Expect<Equal<_ApiHost['value'], string>>
+type _apiKeepsProps = Expect<Equal<_ApiHost['label'], string>>
+type _apiKeepsNative = Expect<Equal<_ApiHost['click'], HTMLElement['click']>>
+
+// No API: the same host type as before the third parameter.
+const _noApiProbe = define('mt-noapi-probe')
+    .withProps(p => ({ n: p.number() }))
+    .setup(() => {})
+type _noApiHost = Expect<Equal<
+    InstanceType<typeof _noApiProbe>,
+    HTMLElement & { n:number }
+>>
+
+// reflect and inner name declared, attribute-backed props, never both
+define('types-reflect-ok')
+    .withProps(p => ({ a: p.number(), b: p.string(), c: p.prop(1) }), {
+        reflect: ['a'],
+        inner: ['b'],
+    })
+
+define('types-reflect-undeclared')
+    .withProps(p => ({ a: p.number() }), {
+        // @ts-expect-error not a declared prop
+        reflect: ['nope'],
+    })
+
+define('types-inner-prop-only')
+    .withProps(p => ({ a: p.prop(1) }), {
+        // @ts-expect-error a property-only prop has no attribute
+        inner: ['a'],
+    })
+
+define('types-reflect-prop-only')
+    .withProps(p => ({ a: p.prop(1) }), {
+        // @ts-expect-error a property-only prop has no attribute
+        reflect: ['a'],
+    })
+
+define('types-both-lists')
+    .withProps(p => ({ a: p.number() }), {
+        reflect: ['a'],
+        // @ts-expect-error already in reflect
+        inner: ['a'],
+    })

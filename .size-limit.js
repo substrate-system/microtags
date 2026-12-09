@@ -17,16 +17,21 @@ export default [
         // 4.37 kB recording the built-in engine; 4.39 kB refusing to
         // load beside Preact signals; 4.48 kB (same code) measured from
         // the split ESM build, which replaced the per-entry min file,
-        // rounded up to the next 0.05 kB
-        limit: '4.5 kB',
+        // rounded up to the next 0.05 kB; 4.62 kB with host content
+        // rendered around caller content (ADR-014); 4.76 kB with
+        // reflected and inner props (ADR-015); 4.79 kB merged with the
+        // Host API (ADR-016)
+        limit: '4.8 kB',
     },
     {
         name: 'microtags/generic',
         path: 'dist/generic/index.js',
         // core with no signals library (ADR-013); measured 2.91 kB
         // from a min file, 3.04 kB from the split ESM build, rounded
-        // up to the next 0.05 kB
-        limit: '3.05 kB',
+        // up to the next 0.05 kB; 3.17 kB with host content
+        // (ADR-014); 3.30 kB with reflected and inner props (ADR-015);
+        // 3.34 kB merged with the Host API (ADR-016)
+        limit: '3.35 kB',
     },
     {
         name: 'microtags/htm',
@@ -56,25 +61,29 @@ export default [
         name: 'microtags/preact (browser)',
         path: 'dist/preact.browser.js',
         // measures the adapter alone (preact is a peer); measured
-        // 585 B; 759 B taking signals as declared props (ADR-013),
-        // rounded up to the next 0.05 kB
+        // 585 B; 759 B taking signals as declared props (ADR-013);
+        // 923 B with text children (ADR-017), rounded up to the next
+        // 0.05 kB
         ignore: ['preact'],
-        limit: '800 B',
+        limit: '950 B',
     },
     {
         name: 'microtags/bundle',
         path: 'dist/bundle/index.min.js',
         // the whole no-build file: alien-signals, core, context,
         // render helpers, browser templater and signal API; measured
-        // 8.91 kB, rounded up to the next 0.05 kB
-        limit: '8.95 kB',
+        // 8.91 kB, rounded up to the next 0.05 kB; 9.08 kB with host
+        // content (ADR-014); 9.2 kB with reflected and inner props
+        // (ADR-015); 9.28 kB merged with the Host API (ADR-016)
+        limit: '9.3 kB',
     },
     {
         name: 'microtags/bundle/preact',
         path: 'dist/bundle/preact.min.js',
         // the same file on Preact signals; measured 9.00 kB, rounded
-        // up to the next 0.05 kB
-        limit: '9 kB',
+        // up to the next 0.05 kB; 9.10 kB with host content (ADR-014); 9.25 kB with reflected and inner props
+        // (ADR-015); 9.30 kB merged with the Host API (ADR-016)
+        limit: '9.35 kB',
     },
     {
         name: 'microtags/min/alien',

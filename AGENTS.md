@@ -564,6 +564,12 @@ htm needs void tags self-closed
 Preact assigns a function-valued prop itself even while hydrating, but
 takes an `on*` name for an event listener, so a test of the adapter's
 own assignment of a function needs such a name.
+Text children (ADR-017): `splitProps` joins them (`text`, unescaped)
+and throws on anything else; `escapeText` in `preact-shared.ts` escapes
+for `renderParts`. The browser build compares the joined text with the
+committing render's, so a render-time throw is the "fixed at commit"
+rule. A fixture reads them from the render fn's `children` with
+`raw(children)`.
 Size entries measure the split ESM build, whose chunk layout depends on
 the whole entry list: compare two commits by running each one's own
 `build-esm` command, not a subset of it.
@@ -627,6 +633,17 @@ in `test/types.ts` import it from `'microtags'` and need a rebuilt
 Small core exports minify shorter as `export const f = () => {}` than
 as `function f () {}`.
 
+### Reflected and inner props (`src/builders.ts`, `src/factory.ts`, ADR-015)
+
+`withProps(fn, { reflect, inner })` stores both lists on `BuilderConfig`
+and passes them to `factory`. An inner prop gets the `prop-only`
+serializer kind (with its real coercer), so render support is
+unchanged; `attributeChangedCallback` removes its attribute after
+coercing and ignores the `null` that removal causes. Reflect is one
+effect per listed prop, started in `connectedCallback` and pushed on
+`cleanups`. Both lists are type-checked only (`AttrProps`); tests for
+the errors live in `test/types.ts` and need a rebuilt `dist/` first.
+
 ### Empty-host render (`src/factory.ts`, ADR-011)
 
 `tryRunSetup` fills an empty host (whitespace-only `innerHTML`, so a
@@ -638,6 +655,16 @@ host itself is 12 B smaller but hands the render fn an element. Tests
 for it live in `test/index.ts` (`empty host:`); a test that a host is
 not rendered over should also be checked against a mutant that always
 renders, since it passes on the pre-ADR-011 factory too.
+
+### Host content (`src/factory.ts`, ADR-014)
+
+`tryRunSetup` renders a non-empty host only when the class kept its
+render link and an `r.one` ref does not resolve. The caller's nodes are
+detached, a `<template data-mt-children>` is passed as `children`, and
+the nodes replace it afterwards, so identity is kept. Tests are the
+`host content:` cases in `test/index.ts`. A fresh worktree needs
+`npm run build` before `npm test` typechecks. Each core addition moves
+four size entries (`microtags`, `generic`, both bundles).
 
 ### Host teardown (`src/factory.ts`)
 
@@ -693,3 +720,23 @@ Default label vocabulary. See `docs/agents/triage-labels.md`.
 
 Single-context layout. See `docs/agents/domain.md`.
 <!-- redeye:end -->
+
+### Host API (`src/factory.ts`, `src/builders.ts`, ADR-016)
+
+`setup`'s return object has its own descriptors copied onto the host
+instance after `setup` returns, and a cleanup deletes them, so teardown
+restores the prototype accessor. `MicrotagHost<Props, Api>` omits the
+API's keys before intersecting (a plain intersection makes a shadowed
+member `never`) and is the plain prop host when `keyof Api` is empty.
+In type tests, annotate a method's return (`():boolean =>`) or the
+inferred API keeps the literal type. Use `new El()` to get the typed
+host; `document.createElement(El.TAG)` is a bare `HTMLElement`.
+
+### Library-shaped fixture (`test/library-button.ts`)
+
+`libraryButton(tag)` uses host content, a reflected prop, inner props
+and a Host API together; `test/ssr.ts` and `test/index.ts` both import
+it, so it must stay free of DOM globals at module load. Its inner
+`id`/`aria-label` effects skip clearing on the first run (a hydrated
+host has no inner attributes). A hydrated `disabled` button cannot take
+focus, so tests of `focus()` enable it first.

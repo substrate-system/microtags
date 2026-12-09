@@ -1,5 +1,6 @@
 import {
     signal,
+    effect,
     isSignal,
     asSignal,
     type Callable,
@@ -50,9 +51,16 @@ export interface FactoryConfig<Props extends FactoryProps = FactoryProps> {
     contexts?:Record<string, ContextToken<unknown>>
     /** Make the host a form-associated custom element. */
     formAssociated?:boolean
+    /** Props whose values are written back to the host attribute. */
+    reflect?:string[]
+    /** Props read from an attribute, then removed from the host. */
+    inner?:string[]
     /** Setup callback receiving the component context. */
-    setup:(ctx:SetupContext<Props, any, any>) => void
+    setup:(ctx:SetupContext<Props, any, any>) => object|void
 }
+
+const refSel = (key:string, def:RefDef) =>
+    def.selector ?? `[data-ref="${key}"]`
 
 /**
  * Collect resolved DOM refs from within a host element.
@@ -65,7 +73,7 @@ function collectRefs (
     const result:Record<string, Element|Element[]> = {}
     const missing:string[] = []
     for (const [key, def] of Object.entries(defs)) {
-        const sel = def.selector ?? `[data-ref="${key}"]`
+        const sel = refSel(key, def)
         if (def._microtag === 'ref:all') {
             result[key] = Array.from(host.querySelectorAll(sel))
         } else {
@@ -100,6 +108,8 @@ export function factory<Props extends FactoryProps = FactoryProps> (
         refs: refDefs = {},
         contexts: ctxDefs = {},
         formAssociated: isFormAssociated,
+        reflect = [],
+        inner = [],
     } = config
 
     class MicrotagElement extends HTMLElementBase {
@@ -163,6 +173,20 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             }
 
             const cleanups = this._cleanups
+            for (const name of reflect) {
+                const coercer = propDefs[name]
+                cleanups.push(effect(() => {
+                    const v = this._props[name].value
+                    if (Object.is(v, coercer(this.getAttribute(name)))) {
+                        return
+                    }
+                    if (Object.is(v, coercer(null))) {
+                        this.removeAttribute(name)
+                    } else {
+                        this.setAttribute(name, v === true ? '' : String(v))
+                    }
+                }))
+            }
             const props = this._props as PropsSignals<Props>
 
             // Reactive Proxy: reading a key inside a ctx.effect creates
@@ -196,15 +220,27 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                 for (const cancel of cancelCallbacks) cancel()
                 cancelCallbacks.length = 0
 
-                // An empty host with a kept render link is filled from
-                // its current props before refs resolve (ADR-011).
-                // Comments count as content: region markers from a
-                // templater or the server must survive.
+                // A host with a kept render link is filled from its
+                // current props before refs resolve: when empty
+                // (ADR-011), or when it holds caller content and an
+                // `r.one` ref does not resolve (ADR-014). Comments
+                // count as content: region markers must survive.
                 const rp = (this.constructor as any).renderParts
-                if (rp && !this.innerHTML.trim()) {
+                const html = this.innerHTML.trim()
+                if (rp && (!html || Object.entries(refDefs).some(
+                    ([k, d]) => d._microtag !== 'ref:all' &&
+                        !this.querySelector(refSel(k, d))
+                ))) {
                     const v:any = {}
                     for (const k in propDefs) v[k] = (this as any)[k]
-                    this.innerHTML = rp(v).html
+                    // Detach the caller's nodes; they replace the
+                    // placeholder in the output, so identity is kept.
+                    const kids = html ? [...this.childNodes] : []
+                    this.innerHTML = rp(v, kids[0] && {
+                        children: '<template data-mt-children></template>',
+                    }).html
+                    this.querySelector('template[data-mt-children]')
+                        ?.replaceWith(...kids)
                 }
 
                 const refs = collectRefs(this, refDefs)
@@ -212,7 +248,16 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                     this, props, refs, contexts, cleanups,
                     this._internals
                 )
-                setup(ctx)
+                const api = setup(ctx)
+                if (api) {
+                    // Own descriptors go on the instance, shadowing the
+                    // prototype; teardown deletes them again.
+                    const d = Object.getOwnPropertyDescriptors(api)
+                    Object.defineProperties(this, d)
+                    cleanups.push(() => {
+                        for (const k in d) delete (this as any)[k]
+                    })
+                }
             }
 
             // Deferred variant: skip if element was disconnected before
@@ -245,10 +290,13 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             const coercer = propDefs[name]
             if (
                 coercer !== undefined &&
-                this._props[name] !== undefined &&
-                !this._bound[name]()
+                this._props[name] !== undefined
             ) {
-                this._props[name].value = coercer(next)
+                if (next === null && inner.includes(name)) return
+                if (!this._bound[name]()) {
+                    this._props[name].value = coercer(next)
+                }
+                if (inner.includes(name)) this.removeAttribute(name)
             }
         }
 

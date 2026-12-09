@@ -6,6 +6,7 @@
 import { h, type VNode } from 'preact'
 import './render-support.js'
 import {
+    escapeText,
     propValues,
     splitProps,
     type EventMap,
@@ -21,6 +22,7 @@ export type {
     PreactComponent,
     PreactElementClass,
     PreactProps,
+    TextChildren,
     ToPreactOptions,
 } from './preact-shared.js'
 
@@ -34,7 +36,7 @@ export function toPreact<
 > (El:C, options?:ToPreactOptions<E>):PreactComponent<C, E> {
     const events:EventMap = options?.events ?? {}
     return (props:Record<string, unknown>):VNode<any> => {
-        const { own, rest } = splitProps(El, events, props)
+        const { own, rest, text } = splitProps(El, events, props)
         if (!El.renderParts) {
             throw new Error(
                 `microtags/preact: <${El.TAG}> has no render link. On ` +
@@ -47,7 +49,8 @@ export function toPreact<
             if (rest[k] != null) extra[k] = String(rest[k])
         }
         const { tag, attrs, html } = El.renderParts(
-            propValues(own), { attrs: extra }
+            propValues(own),
+            { attrs: extra, children: escapeText(text) }
         )
         const vprops:Record<string, unknown> = {}
         for (const k in attrs) vprops[k] = attrs[k] === '' ? true : attrs[k]

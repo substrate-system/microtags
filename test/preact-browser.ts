@@ -1,7 +1,7 @@
 import { test } from '@substrate-system/tapzero'
 import { h, hydrate, render } from 'preact'
 import { define } from '../src/index.js'
-import { html } from '../src/htm.js'
+import { html, raw } from '../src/htm.js'
 import { signal } from './engine.js'
 import { toPreact } from '../src/preact.browser.js'
 
@@ -144,15 +144,73 @@ test('preact browser: form-associated toPreact contributes to FormData', t => {
     form.remove()
 })
 
-test('preact browser: children throw, naming the tag', t => {
+test('preact browser: a vnode child throws, naming the tag', t => {
     const div = container()
     let err:Error|null = null
     try {
-        render(h(PC as any, { count: 1 }, 'kid'), div)
+        render(h(PC as any, { count: 1 }, h('span', null, 'kid')), div)
     } catch (e) {
         err = e as Error
     }
     t.ok(err?.message.includes('preact-browser-el'), 'names the tag')
+    div.remove()
+})
+
+/** A component that puts its text children in a `label` ref. */
+const KEl = define('preact-browser-kid')
+    .withProps(p => ({ n: p.number() }))
+    .withRefs(r => ({ text: r.one<HTMLElement>() }))
+    .render(({ children }) => html`<b data-ref="text">${raw(children)}</b>`)
+    .setup(() => {})
+
+const KC = toPreact(KEl)
+
+test('preact browser: client-only render fills the host with text', t => {
+    const div = container()
+    render(h(KC as any, { n: 1 }, 'Save <', 1), div)
+    const b = div.querySelector('b')!
+    t.equal(b.textContent, 'Save <1', 'the text is in the host')
+    t.equal(b.children.length, 0, 'as text, not markup')
+    render(null, div)
+    div.remove()
+})
+
+test('preact browser: hydrate keeps the text node', t => {
+    const div = container()
+    div.innerHTML = '<preact-browser-kid n="1">' +
+        '<b data-ref="text">Save</b></preact-browser-kid>'
+    const node = div.querySelector('b')!.firstChild
+    hydrate(h(KC as any, { n: 1 }, 'Save'), div)
+    t.equal(div.querySelector('b')!.firstChild, node, 'same text node')
+    t.equal(div.querySelector('b')!.textContent, 'Save', 'text kept')
+    render(null, div)
+    div.remove()
+})
+
+test('preact browser: re-render with the same text keeps the host', t => {
+    const div = container()
+    render(h(KC as any, { n: 1 }, 'Save ', 1), div)
+    const node = div.querySelector('b')!.firstChild
+    render(h(KC as any, { n: 2 }, 'Save ', 1), div)
+    render(h(KC as any, { n: 3 }, 'Save 1'), div)
+    t.equal(div.querySelector('b')!.firstChild, node, 'same text node')
+    t.equal(div.querySelector('b')!.textContent, 'Save 1', 'text kept')
+    render(null, div)
+    div.remove()
+})
+
+test('preact browser: re-render with different text throws', t => {
+    const div = container()
+    render(h(KC as any, { n: 1 }, 'Save'), div)
+    let err:Error|null = null
+    try {
+        render(h(KC as any, { n: 1 }, 'Saved'), div)
+    } catch (e) {
+        err = e as Error
+    }
+    t.ok(err?.message.includes('preact-browser-kid'), 'names the tag')
+    t.equal(div.querySelector('b')!.textContent, 'Save', 'host untouched')
+    render(null, div)
     div.remove()
 })
 

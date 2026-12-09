@@ -6,6 +6,9 @@
 
 **Amends:** [ADR-010][adr-010]
 
+**Amended by:** [ADR-014](./ADR-014-host-content.md) (a non-empty host
+with unresolved refs is also rendered)
+
 **Related:** [ADR-004][adr-004] (client size), [ADR-009][adr-009]
 (render links and render support)
 

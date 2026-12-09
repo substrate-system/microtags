@@ -972,3 +972,43 @@ test('SSR: formAssociated does not change renderParts output', t => {
     t.equal(plainParts.html, faParts.html,
         'inner html is identical')
 })
+
+test('inner props: left off the host tag, passed to render', t => {
+    let seen:unknown
+    const El = define('test-ssr-inner')
+        .withProps(p => ({ label: p.string(), tag: p.string() }),
+            { inner: ['label'] })
+        .render(({ props }) => {
+            seen = props.label
+            return '<b></b>'
+        })
+        .setup(() => {})
+    const out = El.render({ label: 'hi', tag: 'x' })
+    t.equal(out.includes('label'), false, 'not on the host tag')
+    t.ok(out.includes('tag="x"'), 'other props still serialize')
+    t.equal(seen, 'hi', 'render function receives it')
+    const parts = El.renderParts({ label: 'hi', tag: 'x' })
+    t.equal('label' in parts.attrs, false, 'not in renderParts attrs')
+})
+
+// Library-shaped component: server only (see test/library-button.ts)
+
+import { libraryButton } from './library-button.js'
+
+test('library button: server render puts inner props on the button', t => {
+    const El = libraryButton('test-ssr-lib-button')
+    const out = El.render(
+        { id: 'save', 'aria-label': 'Save it', disabled: true },
+        { children: 'Save' }
+    )
+    const open = out.slice(0, out.indexOf('>') + 1)
+    t.ok(open.startsWith('<test-ssr-lib-button'), 'host tag first')
+    t.equal(/\bid=|aria-label=/.test(open), false,
+        'inner props are not on the host tag')
+    t.ok(/\bdisabled\b/.test(open), 'reflected prop is on the host tag')
+    const btn = out.slice(out.indexOf('<button'), out.indexOf('</button>'))
+    t.ok(btn.includes('id="save"'), 'id on the inner button')
+    t.ok(btn.includes('aria-label="Save it"'),
+        'aria-label on the inner button')
+    t.ok(btn.endsWith('>Save'), 'label is inside the inner button')
+})

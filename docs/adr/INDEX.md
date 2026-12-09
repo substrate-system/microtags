@@ -19,6 +19,10 @@ consume these and `CONTEXT.md` for the project glossary.
 | [ADR-011][adr-011] | Core renders an empty host with a kept render link (amends ADR-010) | 2026-11-10 |
 | [ADR-012][adr-012] | Form-associated custom elements | 2026-11-24 |
 | [ADR-013][adr-013] | Pluggable signal engine (supersedes ADR-001) | 2026-11-30 |
+| [ADR-014][adr-014] | Host content: render around caller content (amends ADR-011) | 2026-12-08 |
+| [ADR-015][adr-015] | Reflected and inner props | 2026-12-08 |
+| [ADR-016][adr-016] | Host API from the setup return value | 2026-12-08 |
+| [ADR-017][adr-017] | Text children in the Preact adapter (amends ADR-010) | 2026-12-08 |
 
 [adr-006]: ADR-006-hono-html-scaffold.md
 [adr-007]: ADR-007-client-templater.md
@@ -28,3 +32,7 @@ consume these and `CONTEXT.md` for the project glossary.
 [adr-011]: ADR-011-core-renders-empty-host.md
 [adr-012]: ADR-012-form-associated-components.md
 [adr-013]: ADR-013-pluggable-signal-engine.md
+[adr-014]: ADR-014-host-content.md
+[adr-015]: ADR-015-reflected-and-inner-props.md
+[adr-016]: ADR-016-host-api.md
+[adr-017]: ADR-017-preact-text-children.md

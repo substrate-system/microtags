@@ -36,11 +36,23 @@ a property accessor on the host: assigning a plain value writes the prop,
 and assigning a signal makes the prop read through to that signal
 (`bindProp` does this with the signal's type checked). A function in a
 templater's prop hole is bound the same way. Once a
-signal is assigned, the attribute is no longer updated and does not
-reflect the current value. A bound prop is read-only inside the
+signal is assigned, the attribute is no longer updated, unless the prop
+is a **Reflected prop**. A bound prop is read-only inside the
 component: writing it from `setup` throws, so the component emits an
 event instead.
 _Avoid_: attribute (that is the HTML side of a prop), input, option
+
+**Reflected prop**:
+A prop listed in `reflect` in `withProps`' options. While the host is set
+up, its attribute follows the prop's value, however the prop was written.
+The absent value removes the attribute; `true` writes an empty one.
+_Avoid_: synced prop
+
+**Inner prop**:
+A prop listed in `inner` in `withProps`' options. It is read from a host
+attribute but belongs to an element inside the host: the server leaves it
+off the host tag, and the browser removes the attribute once read.
+_Avoid_: forwarded prop
 
 **Coercer**:
 A function that turns a raw attribute string, or its absence, into a typed
@@ -54,9 +66,18 @@ _Avoid_: validated prop, custom prop
 
 **Ref**:
 A child element the component declares with `withRefs` and resolves when
-the host connects, after an empty host with a kept render link is
-rendered. By default a ref is found by its `data-ref` attribute.
+the host connects, after an empty host, or a host with caller content
+and an unresolved `r.one` ref, is rendered when its class kept its
+render link. By default a ref is found by its `data-ref` attribute.
 _Avoid_: query, element ref, handle
+
+**Host content**:
+The child nodes a page puts in a host, such as `Save` in
+`<my-button>Save</my-button>`. When the class kept its render link and an
+`r.one` ref does not resolve, core renders the host and passes the content
+to the render function as `children`; the original nodes are moved into the
+output.
+_Avoid_: slot (this is light DOM), children (the render argument)
 
 **Statics**:
 The values exposed on a component's class for use outside the browser:
@@ -82,6 +103,14 @@ _Avoid_: init, mount, constructor
 The object handed to `setup`, carrying the host, prop signals, resolved
 refs, provided context values, and lifecycle helpers.
 _Avoid_: bare "context", ctx (in prose)
+
+**Host API**:
+The object a `setup` callback returns. Its own property descriptors are
+copied onto the host while it is set up and removed at teardown, so a
+component can offer methods and accessors such as `copy()` or a `value`
+that reads an inner input. A member shadows a same-named prop accessor or
+native member while set up.
+_Avoid_: public methods, instance API
 
 **Provided context**:
 A value published by an ancestor host and read by descendants that opt in

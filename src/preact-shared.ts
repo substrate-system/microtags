@@ -29,6 +29,10 @@ export interface ToPreactOptions<E extends EventMap = EventMap> {
     events?:E
 }
 
+/** Text children: strings and numbers, nested, with empty values. */
+export type TextChildren =
+    string | number | boolean | null | undefined | readonly TextChildren[]
+
 type AttrValue = string | number | boolean | null | undefined
 
 /** Host attributes passed through to the host tag. */
@@ -53,14 +57,14 @@ type BindableProps<C> =
 
 /**
  * Props of the Preact component `toPreact` returns: the declared
- * props (each a value or a signal to bind), one callback per mapped event, passthrough host attributes,
- * and no children.
+ * props (each a value or a signal to bind), one callback per mapped
+ * event, passthrough host attributes, and text children (ADR-017).
  */
 export type PreactProps<C, E extends EventMap = Record<never, never>> =
     BindableProps<C> &
     { [K in keyof E]?:(ev:CustomEvent) => void } &
     PassthroughProps &
-    { children?:never }
+    { children?:TextChildren }
 
 /** The Preact component `toPreact` returns. */
 export type PreactComponent<C, E extends EventMap> =
@@ -74,7 +78,23 @@ export interface SplitProps {
     on:Record<string, unknown>
     /** passthrough host attributes */
     rest:Record<string, unknown>
+    /** the joined text children, unescaped */
+    text:string
 }
+
+/** Join text children in order. Throws on anything else. */
+const joinText = (El:PreactElementClass, c:unknown):string => {
+    if (c == null || typeof c === 'boolean') return ''
+    if (typeof c === 'string' || typeof c === 'number') return String(c)
+    if (Array.isArray(c)) return c.map(x => joinText(El, x)).join('')
+    throw new Error(
+        `microtags/preact: <${El.TAG}> takes only text children`
+    )
+}
+
+/** Escape text for an HTML text context. */
+export const escapeText = (s:string):string =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /** The declared props with each signal replaced by its current value. */
 export function propValues (
@@ -90,17 +110,15 @@ export function propValues (
 
 /**
  * Split adapter props into declared props, event handlers (keyed by DOM
- * event name) and passthrough attributes. Throws, naming the tag, when
- * children are passed.
+ * event name) and passthrough attributes, and join the text children.
+ * Throws, naming the tag, for a child that is not text.
  */
 export function splitProps (
     El:PreactElementClass,
     events:EventMap,
     props:Record<string, unknown>
 ):SplitProps {
-    if (props.children !== undefined) {
-        throw new Error(`microtags/preact: <${El.TAG}> takes no children`)
-    }
+    const text = joinText(El, props.children)
     const own:Record<string, unknown> = {}
     const on:Record<string, unknown> = {}
     const rest:Record<string, unknown> = {}
@@ -110,5 +128,5 @@ export function splitProps (
         else if (Object.hasOwn(events, k)) on[events[k]] = props[k]
         else rest[k] = props[k]
     }
-    return { own, on, rest }
+    return { own, on, rest, text }
 }

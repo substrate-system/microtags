@@ -36,6 +36,7 @@ import {
     raw as draw,
 } from 'microtags/htm'
 import { State } from '../example-hydration/state.js'
+import { libraryButton } from './library-button.js'
 
 test('placeholder test', t => {
     t.ok(true, 'test harness is wired')
@@ -3284,6 +3285,132 @@ test('empty host: a server host holding only region markers is adopted',
         box.remove()
     })
 
+// Host content: caller content is rendered around (amends ADR-011)
+
+const kidsShell = (tag:string, onSetup?:(ctx:any) => void) => define(tag)
+    .withRefs(r => ({ btn: r.one() }))
+    .render(({ children }) => bhtml`<div class="shell">
+        <button data-ref="btn">go</button>
+        <span class="slot">${braw(children)}</span>
+    </div>`)
+    .setup(ctx => { onSetup?.(ctx) })
+
+test('host content: rendered around caller content, setup runs', t => {
+    const tag = 'test-hc-render'
+    let seen:Element|undefined
+    kidsShell(tag, ctx => { seen = ctx.refs.btn })
+    const host = document.createElement(tag)
+    host.innerHTML = '<b>Save</b>'
+    document.body.appendChild(host)
+    const btn = host.querySelector('button')
+    t.ok(btn, 'host has its rendered markup')
+    t.ok(seen && seen === btn, 'setup ref is the rendered element')
+    t.equal(host.querySelector('.slot b')?.textContent, 'Save',
+        'caller content is inside the slot')
+    host.remove()
+})
+
+test('host content: caller nodes keep their identity', t => {
+    const tag = 'test-hc-identity'
+    kidsShell(tag)
+    const host = document.createElement(tag)
+    const a = document.createElement('i')
+    const text = document.createTextNode('plain')
+    host.append(a, text)
+    document.body.appendChild(host)
+    const slot = host.querySelector('.slot')!
+    t.ok(a.parentNode === slot, 'element is the same instance')
+    t.ok(text.parentNode === slot, 'text node is the same instance')
+    t.equal(host.querySelectorAll('template').length, 0,
+        'no placeholder is left behind')
+    host.remove()
+})
+
+test('host content: server markup is adopted, not rendered', t => {
+    const tag = 'test-hc-adopt'
+    let runs = 0
+    const El = define(tag)
+        .withRefs(r => ({ btn: r.one() }))
+        .render(({ children }) => bhtml`<button data-ref="btn">go</button>
+            ${braw(children)}`)
+        .setup(() => { runs++ })
+    const tpl = document.createElement('template')
+    tpl.innerHTML = El.render({}, { children: '<i>x</i>' })
+    const host = tpl.content.firstElementChild!
+    const nodes = Array.from(host.querySelectorAll('*'))
+    document.body.appendChild(tpl.content)
+    t.equal(runs, 1, 'setup ran')
+    const after = Array.from(host.querySelectorAll('*'))
+    t.equal(after.length, nodes.length, 'no extra nodes')
+    t.ok(after.every((n, i) => n === nodes[i]), 'same nodes kept')
+    host.remove()
+})
+
+test('host content: no render link still throws missing refs', t => {
+    const El = define('test-hc-light')
+        .withRefs(r => ({ btn: r.one() }))
+        .setup(() => {})
+    const host = document.createElement(El.TAG)
+    host.innerHTML = '<b>Save</b>'
+    let caught:Error|null = null
+    try {
+        (host as any).connectedCallback()
+    } catch (err) {
+        caught = err as Error
+    }
+    t.ok(caught && /missing refs: btn/.test(caught.message),
+        'throws missing refs')
+    t.ok(caught && caught.message.includes(host.tagName.toUpperCase()),
+        'names the tag')
+    t.equal(host.firstElementChild?.tagName, 'B', 'content untouched')
+})
+
+test('host content: a render ignoring children drops the content', t => {
+    const tag = 'test-hc-ignore'
+    define(tag)
+        .withRefs(r => ({ btn: r.one() }))
+        .render(() => bhtml`<button data-ref="btn">go</button>`)
+        .setup(() => {})
+    const host = document.createElement(tag)
+    host.innerHTML = '<b>Save</b>'
+    document.body.appendChild(host)
+    t.ok(host.querySelector('button'), 'rendered')
+    t.equal(host.querySelector('b'), null, 'caller content dropped')
+    host.remove()
+})
+
+test('host content: reconnect after teardown does not render again',
+    async t => {
+        const tag = 'test-hc-reconnect'
+        let runs = 0
+        kidsShell(tag, () => { runs++ })
+        const host = document.createElement(tag)
+        const b = document.createElement('b')
+        host.appendChild(b)
+        document.body.appendChild(host)
+        host.remove()
+        await Promise.resolve()
+        document.body.appendChild(host)
+        t.equal(runs, 2, 'setup ran again')
+        t.equal(host.querySelectorAll('button').length, 1, 'one shell')
+        t.ok(host.querySelector('.slot b') === b, 'content kept')
+        host.remove()
+    })
+
+test('host content: no r.one refs leaves a non-empty host alone', t => {
+    const tag = 'test-hc-norefs'
+    let seen = ''
+    define(tag)
+        .render(() => bhtml`<button>client</button>`)
+        .setup(ctx => { seen = ctx.host.innerHTML })
+    const host = document.createElement(tag)
+    host.innerHTML = '<b>Save</b>'
+    document.body.appendChild(host)
+    t.equal(seen, '<b>Save</b>', 'content untouched at setup')
+    t.equal(host.querySelector('button'), null, 'not rendered')
+    host.remove()
+})
+
 // -- form-associated --
 
 test('formAssociated: host contributes to FormData', t => {
@@ -4218,6 +4345,92 @@ test('signal API: untracked and peek do not subscribe', t => {
     stop()
 })
 
+// Library-shaped component, hydrated and client-rendered
+// (see test/library-button.ts)
+
+test('library button: hydrated server output keeps its nodes', t => {
+    const El = libraryButton('test-lib-hydrate')
+    const tpl = document.createElement('template')
+    tpl.innerHTML = El.render(
+        { id: 'save', 'aria-label': 'Save it', disabled: true },
+        { children: 'Save' }
+    )
+    const host = tpl.content.firstElementChild as any
+    const nodes = Array.from(host.querySelectorAll('*'))
+    const text = host.querySelector('button').firstChild
+    const rec = new MutationObserver(() => {})
+    rec.observe(host, { attributes: true })
+    document.body.appendChild(tpl.content)
+    const after = Array.from(host.querySelectorAll('*'))
+    t.ok(after.length === nodes.length &&
+        after.every((n, i) => n === nodes[i]), 'same nodes kept')
+    t.ok(host.querySelector('button').firstChild === text,
+        'same text node kept')
+    t.equal(rec.takeRecords().length, 0, 'no host attribute mutations')
+    rec.disconnect()
+    const btn = host.querySelector('button')
+    t.equal(btn.id, 'save', 'inner id kept')
+    t.equal(btn.getAttribute('aria-label'), 'Save it',
+        'inner aria-label kept')
+    t.equal(host.hasAttribute('disabled'), true, 'server attribute kept')
+    host.disabled = false
+    t.equal(host.hasAttribute('disabled'), false, 'attribute follows prop')
+    host.focus()
+    t.ok(document.activeElement === btn, 'focus() targets inner button')
+    host.disabled = true
+    t.equal(host.hasAttribute('disabled'), true, 'attribute follows prop')
+    host.remove()
+})
+
+test('library button: client render around the caller content', t => {
+    const El = libraryButton('test-lib-client')
+    const host = document.createElement(El.TAG) as any
+    const text = document.createTextNode('Save')
+    host.appendChild(text)
+    host.setAttribute('id', 'save')
+    host.setAttribute('aria-label', 'Save it')
+    host.setAttribute('disabled', '')
+    document.body.appendChild(host)
+    const btn = host.querySelector('button')
+    t.ok(btn, 'inner button rendered')
+    t.ok(text.parentNode === btn, 'same text node inside the button')
+    t.equal(btn.id, 'save', 'id on the inner button')
+    t.equal(btn.getAttribute('aria-label'), 'Save it',
+        'aria-label on the inner button')
+    t.equal(host.hasAttribute('id'), false, 'id is off the host')
+    t.equal(host.hasAttribute('aria-label'), false,
+        'aria-label is off the host')
+    t.equal(host.querySelectorAll('button, [tabindex]').length, 1,
+        'one tab stop')
+    t.equal(host.hasAttribute('tabindex'), false, 'host has no tabindex')
+    t.ok(host.hasAttribute('disabled'), 'disabled stays on the host')
+    host.disabled = false
+    t.equal(host.hasAttribute('disabled'), false, 'attribute follows prop')
+    host.disabled = true
+    t.equal(host.hasAttribute('disabled'), true, 'attribute follows prop')
+    t.equal(btn.disabled, true, 'inner button follows')
+    host.disabled = false
+    host.focus()
+    t.ok(document.activeElement === btn, 'focus() targets inner button')
+    host.remove()
+})
+
+test('library button: client render from parsed markup', t => {
+    const El = libraryButton('test-lib-parsed')
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    box.innerHTML = `<${El.TAG} id="go" aria-label="Go">Save</${El.TAG}>`
+    const host = box.firstElementChild as any
+    const btn = host.querySelector('button')
+    t.equal(btn?.textContent, 'Save', 'label inside the button')
+    t.equal(btn?.id, 'go', 'id on the inner button')
+    t.equal(host.hasAttribute('id'), false, 'id is off the host')
+    host.setAttribute('aria-label', 'Later')
+    t.equal(btn.getAttribute('aria-label'), 'Later', 'later set is placed')
+    t.equal(host.hasAttribute('aria-label'), false, 'and removed')
+    box.remove()
+})
+
 import './preact-browser.js'
 
 /** A component showing its number prop, for thunk-in-prop-hole tests. */
@@ -4282,4 +4495,225 @@ test('thunk prop: a host kept by a region is bound to the new thunk', t => {
     t.equal(host.textContent, '500', 'and keeps updating')
     stop()
     box.remove()
+})
+
+// Host API: the object `setup` returns is on the host while set up
+
+test('host api: method, getter and setter work while set up', t => {
+    const El = define('test-hapi-basic').setup(() => {
+        let n = 1
+        return {
+            bump () { n++; return n },
+            get count () { return n },
+            set count (v:number) { n = v * 10 },
+        }
+    })
+    const host = new El()
+    document.body.appendChild(host)
+    t.equal(host.bump(), 2, 'method runs')
+    t.equal(host.count, 2, 'getter reads')
+    host.count = 5
+    t.equal(host.count, 50, 'setter runs')
+    host.remove()
+})
+
+test('host api: members are gone after teardown', async t => {
+    const El = define('test-hapi-gone')
+        .withProps(p => ({ value: p.number() }))
+        .setup(() => ({ value: 'api', go () { return 1 } }))
+    const host = document.createElement(El.TAG) as any
+    host.setAttribute('value', '7')
+    t.equal(host.go, undefined, 'absent before connect')
+    document.body.appendChild(host)
+    t.equal(host.value, 'api', 'shadows the prop while set up')
+    host.remove()
+    await Promise.resolve()
+    t.equal(host.go, undefined, 'method removed')
+    t.equal(host.value, 7, 'prop accessor works again')
+})
+
+test('host api: ctx.props still reaches a shadowed prop', t => {
+    let seen:unknown
+    const El = define('test-hapi-ctxprops')
+        .withProps(p => ({ value: p.number() }))
+        .setup(ctx => {
+            seen = ctx.props.value.value
+            return { get value () { return 'api' } }
+        })
+    const host = document.createElement(El.TAG)
+    host.setAttribute('value', '3')
+    document.body.appendChild(host)
+    t.equal(seen, 3, 'setup reads the prop')
+    t.equal((host as any).value, 'api', 'host reads the member')
+    host.remove()
+})
+
+test('host api: assigning a shadowed name calls the member setter', t => {
+    let got:unknown
+    const El = define('test-hapi-assign')
+        .withProps(p => ({ value: p.string() }))
+        .setup(() => ({
+            get value () { return 'x' },
+            set value (v:string) { got = v },
+        }))
+    const host = document.createElement(El.TAG) as any
+    document.body.appendChild(host)
+    host.value = 'hello'
+    t.equal(got, 'hello', 'member setter received the write')
+    host.remove()
+})
+
+test('host api: setup returning nothing leaves the host alone', t => {
+    const El = define('test-hapi-none')
+        .withProps(p => ({ n: p.number() }))
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as any
+    host.setAttribute('n', '4')
+    document.body.appendChild(host)
+    t.equal(host.n, 4, 'prop accessor intact')
+    host.remove()
+})
+
+// Reflected and inner props (ADR-015)
+
+test('reflect: a property write updates the host attribute', t => {
+    const El = define('test-reflect-prop')
+        .withProps(p => ({ size: p.number(), label: p.string() }),
+            { reflect: ['size'] })
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    document.body.appendChild(host)
+    host.size = 4
+    t.equal(host.getAttribute('size'), '4', 'reflected prop writes')
+    host.label = 'x'
+    t.equal(host.getAttribute('label'), null, 'unlisted prop does not')
+    host.remove()
+})
+
+test('reflect: a write to the prop signal from setup', t => {
+    const El = define('test-reflect-setup')
+        .withProps(p => ({ size: p.number() }), { reflect: ['size'] })
+        .setup(ctx => { ctx.props.size.value = 7 })
+    const host = document.createElement(El.TAG)
+    document.body.appendChild(host)
+    t.equal(host.getAttribute('size'), '7', 'setup write reflects')
+    host.remove()
+})
+
+test('reflect: a bound signal is reflected', t => {
+    const El = define('test-reflect-bound')
+        .withProps(p => ({ size: p.number() }), { reflect: ['size'] })
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    document.body.appendChild(host)
+    const s = signal(1)
+    bindProp(host, 'size', s)
+    t.equal(host.getAttribute('size'), '1', 'initial value')
+    s.value = 2
+    t.equal(host.getAttribute('size'), '2', 'follows the signal')
+    host.remove()
+})
+
+test('reflect: a value set before connect shows once connected', t => {
+    const El = define('test-reflect-pre')
+        .withProps(p => ({ size: p.number() }), { reflect: ['size'] })
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    host.size = 9
+    t.equal(host.getAttribute('size'), null, 'not written from constructor')
+    document.body.appendChild(host)
+    t.equal(host.getAttribute('size'), '9', 'written on connect')
+    host.remove()
+})
+
+test('reflect: the absent value removes the attribute', t => {
+    const El = define('test-reflect-absent')
+        .withProps(p => ({
+            on: p.boolean(),
+            n: p.number(),
+            s: p.string(),
+            b: (raw:string|null) => raw,
+        }), { reflect: ['on', 'n', 's', 'b'] })
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    document.body.appendChild(host)
+    host.on = true
+    host.n = 3
+    host.s = 'a'
+    host.b = ''
+    t.equal(host.getAttribute('on'), '', 'true is an empty attribute')
+    t.equal(host.getAttribute('b'), '', 'bare coercer empty string')
+    t.equal(host.getAttribute('n'), '3')
+    t.equal(host.getAttribute('s'), 'a')
+    host.on = false
+    host.n = NaN
+    host.s = ''
+    host.b = null
+    t.equal(host.hasAttribute('on'), false, 'false removes')
+    t.equal(host.hasAttribute('n'), false, 'NaN removes')
+    t.equal(host.hasAttribute('s'), false, 'empty string removes')
+    t.equal(host.hasAttribute('b'), false, 'null removes')
+    host.remove()
+})
+
+test('reflect: an attribute that already means the value is kept', t => {
+    const El = define('test-reflect-keep')
+        .withProps(p => ({ step: p.number() }), { reflect: ['step'] })
+        .setup(() => {})
+    const box = document.createElement('div')
+    box.innerHTML = `<${El.TAG} step="1.0"></${El.TAG}>`
+    const host = box.firstElementChild as Element
+    const rec = new MutationObserver(() => {})
+    rec.observe(host, { attributes: true })
+    document.body.appendChild(box)
+    t.equal(host.getAttribute('step'), '1.0', 'left as written')
+    t.equal(rec.takeRecords().length, 0, 'no mutation recorded')
+    rec.disconnect()
+    box.remove()
+})
+
+test('inner: the attribute is removed from the host, prop kept', t => {
+    const El = define('test-inner-attr')
+        .withProps(p => ({ id: p.string() }), { inner: ['id'] })
+        .setup(() => {})
+    const box = document.createElement('div')
+    box.innerHTML = `<${El.TAG} id="a"></${El.TAG}>`
+    document.body.appendChild(box)
+    const host = box.firstElementChild as InstanceType<typeof El>
+    t.equal(host.hasAttribute('id'), false, 'removed after upgrade')
+    t.equal(host.id, 'a', 'prop keeps the value')
+    host.setAttribute('id', 'b')
+    t.equal(host.hasAttribute('id'), false, 'removed after setAttribute')
+    t.equal(host.id, 'b', 'prop took the new value')
+    host.id = ''
+    t.equal(host.id, '', 'cleared through the accessor')
+    box.remove()
+})
+
+test('inner: the attribute is removed while the prop is bound', t => {
+    const El = define('test-inner-bound')
+        .withProps(p => ({ tag: p.string() }), { inner: ['tag'] })
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    document.body.appendChild(host)
+    const s = signal('a')
+    bindProp(host, 'tag', s)
+    host.setAttribute('tag', 'x')
+    t.equal(host.hasAttribute('tag'), false, 'attribute removed')
+    t.equal(host.tag, 'a', 'bound value is kept')
+    host.remove()
+})
+
+test('reflect: a prop not listed never writes an attribute', t => {
+    const El = define('test-noreflect')
+        .withProps(p => ({ size: p.number(), n: p.number() }),
+            { reflect: ['n'] })
+        .setup(ctx => { ctx.props.size.value = 5 })
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    document.body.appendChild(host)
+    host.size = 6
+    bindProp(host, 'size', signal(7))
+    t.equal(host.hasAttribute('size'), false, 'no attribute written')
+    t.equal(host.size, 7, 'prop still follows the value')
+    host.remove()
 })

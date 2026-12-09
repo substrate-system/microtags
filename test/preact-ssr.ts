@@ -3,7 +3,7 @@ import { h } from 'preact'
 import { renderToString } from 'preact-render-to-string'
 import { signal } from '@preact/signals-core'
 import { define } from '../src/index.js'
-import { html } from '../src/htm.js'
+import { html, raw } from '../src/htm.js'
 import { toPreact } from '../src/preact.js'
 
 // These tests run under Node with no DOM (see `npm run test:preact-ssr`).
@@ -148,12 +148,46 @@ test('toPreact: a class with no render link throws naming the tag', t => {
     t.ok(/render link/.test(msg), 'the error is about the render link')
 })
 
-test('toPreact: children throw naming the tag', t => {
+test('toPreact: a vnode child throws naming the tag', t => {
     const C = toPreact(El)
     const msg = thrown(() => renderToString(
         h(C as any, { n: 1 }, h('span', null, 'kid'))
     ))
     t.ok(msg.includes('preact-ssr-el'), 'the error names the tag')
+})
+
+const KidEl = define('preact-ssr-kid')
+    .withProps(p => ({ n: p.number() }))
+    .render(({ children }) => html`<p>${raw(children)}</p>`)
+    .setup(() => {})
+
+test('toPreact: text children render where the render fn puts them', t => {
+    const C = toPreact(KidEl)
+    const { inner } = parseHost(renderToString(h(C as any, { n: 1 }, 'Save')))
+    t.equal(inner, '<p>Save</p>')
+})
+
+test('toPreact: text children are escaped as text', t => {
+    const C = toPreact(KidEl)
+    const { inner } = parseHost(
+        renderToString(h(C as any, { n: 1 }, '<b>a</b> & c'))
+    )
+    t.ok(!inner.includes('<b>'), 'no markup from the text')
+    t.equal(decode(inner), '<p><b>a</b> & c</p>', 'it reads back as text')
+})
+
+test('toPreact: mixed text and number children join', t => {
+    const C = toPreact(KidEl)
+    const { inner } = parseHost(
+        renderToString(h(C as any, { n: 1 }, 'Save ', 3, null, false))
+    )
+    t.equal(inner, '<p>Save 3</p>')
+})
+
+test('toPreact: no children is the empty string', t => {
+    const C = toPreact(KidEl)
+    const { inner } = parseHost(renderToString(h(C as any, { n: 1 })))
+    t.equal(inner, '<p></p>')
 })
 
 test('preact ssr: a signal prop renders as its value', t => {

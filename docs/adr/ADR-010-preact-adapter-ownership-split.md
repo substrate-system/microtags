@@ -122,9 +122,10 @@ The browser build is selected by a `browser` export condition, as
 
 ## Consequences
 
-- No Preact children. The adapter does not accept them: passing them is
-  a type error, and the adapter throws in development. Slotting vnodes
-  into element-owned markup is out of scope.
+- No Preact vnode children. The adapter does not accept them: passing
+  them is a type error, and the adapter throws in development. Slotting
+  vnodes into element-owned markup is out of scope. Amended by
+  [ADR-017][adr-017]: text children are accepted.
 - The browser build of `microtags/preact` carries no render code. It
   does not import render support, so with every render link stripped
   a client bundle stays as small as ADR-004 requires. A client-only
@@ -154,3 +155,4 @@ No ADR is superseded.
 [adr-005]: ./ADR-005-single-file-components-with-build-time-render-stripping.md
 [adr-009]: ./ADR-009-server-render-support-through-render-link.md
 [adr-011]: ./ADR-011-core-renders-empty-host.md
+[adr-017]: ADR-017-preact-text-children.md

@@ -65,6 +65,7 @@ This package adds some provisions for serverside rendering.
   * [`bindProp`](#bindprop)
 - [Missing refs](#missing-refs)
   * [Empty hosts](#empty-hosts)
+  * [Host content](#host-content)
   * [Checking refs in tests](#checking-refs-in-tests)
 - [Typed Events](#typed-events)
 - [Templates](#templates)
@@ -642,7 +643,7 @@ The object returned by [`define`](#define). Includes methods:
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `.TAG` | `string` | The tag name passed to `define`. See [`.TAG`](#tag). |
-| `.withProps(fn)` | `ComponentBuilder` | Declare reactive attributes. See [Props](#props). |
+| `.withProps(fn, options?)` | `ComponentBuilder` | Declare reactive attributes, with optional `reflect` and `inner` lists. See [Props](#props). |
 | `.withRefs(fn)` | `ComponentBuilder` | Declare DOM refs resolved once the element connects. See [Refs](#refs-1). |
 | `.withContexts(fn)` | `ComponentBuilder` | Consume context values published by an ancestor. See [`withContexts`](#withcontexts). |
 | `.formAssociated()` | `ComponentBuilder` | Make hosts form-associated custom elements. See [`.formAssociated`](#builderformassociated). |
@@ -690,6 +691,55 @@ Inside `.setup()`, every prop is a [signal](#signals):
 ```ts
 ctx.props.count.value       // read
 ctx.props.count.value = 42  // write
+```
+
+
+#### Reflected and inner props
+
+`withProps` takes an optional second argument, `{ reflect, inner }`, two
+lists of declared prop names. A name must be a declared prop with an
+attribute (not `p.prop()`), and may not be in both lists; each is a type
+error.
+
+```ts
+.withProps(p => ({
+    disabled: p.boolean(),
+    label:    p.string(),
+}), { reflect: ['disabled'], inner: ['label'] })
+```
+
+A reflected prop keeps the host attribute in step with its value while the
+host is set up, however it was written: the property accessor, the prop
+signal in `setup`, a bound signal, or a value set before connect (written
+when the host connects). The prop's absent value (what its coercer returns
+for `null`: `false`, `NaN`, `''`) removes the attribute, `true` writes an
+empty attribute, and anything else writes `String(value)`. An attribute
+that already coerces to the value is left as written (`step="1.0"` stays).
+JSON and schema props can be listed, but only reflect usefully when the
+value is a string, number or boolean. A prop not listed never writes its
+attribute. Declaring a prop named after a native property such as `title`
+replaces the native accessor; listing it in `reflect` restores the
+attribute.
+
+An inner prop is read from a host attribute but belongs inside the host.
+The `render` and `renderParts` statics leave it off the host tag, and the
+render function still gets it in `props`. In the browser, core coerces the
+attribute into the prop and then removes it from the host, so it keeps its
+value; a later `setAttribute` does the same. Clear it by writing its absent
+value through the property accessor. An inner prop named `id` replaces the
+native accessor, so `host.id` reads the prop and the host has no `id`
+attribute. Core does not place the value inside the host: the render
+function does that for the first render, and `setup` keeps it current with
+an effect. On a hydrated host the attribute is absent, so the prop starts
+at its absent value while the inner element already has the server's
+value. Do not clear the inner element on an absent value at first run:
+
+```ts
+ctx.effect(() => {
+    const v = ctx.props.label.value
+    if (v !== '' || !first) input.setAttribute('aria-label', v)
+    first = false
+})
 ```
 
 
@@ -1050,10 +1100,37 @@ class ComponentBuilder {
             Props,
             RefsMap<RefDefs>,
             ContextsMap<CtxDefs>
-        >) => void
-    ):MicrotagElementClass<RefDefs> {
+        >) => Api|void
+    ):MicrotagElementClass<Props, RefDefs, Api>
 }
 ```
+
+If the callback returns an object, that object is the host's API: its own
+property descriptors (methods, getters, setters) are copied onto the host
+instance while it is set up, and removed at teardown. Types are inferred
+from the return value.
+
+```ts
+const Counter = define('my-counter')
+    .withProps(p => ({ value: p.number() }))
+    .setup(ctx => {
+        return {
+            stepUp () { ctx.props.value.value++ },
+            get value () { return ctx.props.value.value },
+        }
+    })
+
+const el = new Counter()
+el.stepUp()
+```
+
+Members exist only while the host is set up. Before connect and after
+teardown the name falls back to the prototype: a prop accessor, a native
+member, or nothing. A member with the name of a declared prop or a native
+member shadows it while set up; inside `setup` the prop is still reached
+through `ctx.props`. Assigning a shadowed prop name (from the Preact adapter
+or the templater, say) calls the member's setter. The empty-host render reads
+props before `setup` runs, so it always reads the prop accessors.
 
 The callback function runs once per element instance, and is called with the
 following `context` object.
@@ -1186,8 +1263,34 @@ kept its render link (`{ client: true }` or `--keep`, see
 [`client:true` vs `--keep`](#clienttrue-vs---keep)), the host's inner
 HTML is rendered from its current prop values (attributes, properties
 set before upgrade, and bound signals), then refs resolve and `.setup`
-runs. This happens once per host. A host with any element child or
-text is treated as server markup and is never rendered over.
+runs. This happens once per host.
+
+### Host content
+
+A host the page filled itself, such as
+`<my-button>Save</my-button>`, is rendered around that content when
+the render link was kept and at least one `r.one` ref does not resolve.
+The render function receives the content as `children`, and the
+caller's original nodes (not copies) are moved to where it put them. A
+render function that ignores `children` drops the content.
+
+```ts
+define('my-button')
+    .withRefs(r => ({ btn: r.one() }))
+    .render(({ children }) => html`<button data-ref="btn">
+        ${raw(children)}
+    </button>`, { client: true })
+    .setup(() => {})
+```
+
+A host whose `r.one` refs all resolve is server markup and is left
+alone; that is how hydration is told apart from a client render. A
+component with no `r.one` refs never takes this path, so its non-empty
+host is always treated as server markup. With the render link
+stripped, nothing is rendered and the missing-refs error is thrown.
+Broken server markup on a class that kept its render link is rendered
+over rather than reported. See
+[ADR-014](./docs/adr/ADR-014-host-content.md).
 
 If the render link was stripped, nothing is rendered, and any `r.one`
 ref throws the missing-refs error above. A component without its
@@ -1812,8 +1915,16 @@ SSR, imports [`microtags/render-support`](#microtagsrender-support).
 **Peer dependency.** `preact` is an optional peer dependency. Install
 it yourself. Only `microtags/preact` imports it.
 
-**No children.** The adapter does not accept Preact children. Passing
-them is a type error, and the adapter throws.
+**Text children.** `<Button>Save {n}</Button>` works. A child is a
+string, a number, or an array of them; `null`, `undefined` and booleans
+render nothing. The adapter joins the text, escapes `&`, `<` and `>`,
+and passes it to the render function as `children`, on the server and
+on a clientside mount. While hydrating, the text is already in the
+server markup and stays. The text is fixed once the host is committed:
+a later render with different text throws, naming the tag. For a label
+that changes, use a declared prop. A vnode child is a type error, and
+the adapter throws. See
+[ADR-017](./docs/adr/ADR-017-preact-text-children.md).
 
 **Props before definition.** If the element is not defined yet when
 Preact first sets a prop, the element has no property by that name, so

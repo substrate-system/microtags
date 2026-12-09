@@ -49,6 +49,11 @@ export interface RenderRecord {
     f:RenderFn<any, any>
 }
 
+/** Names of the attribute-backed props, the ones a list may name. */
+type AttrProps<P> = {
+    [K in keyof P & string]:P[K] extends PropertyOnlyProp<any> ? never : K
+}[keyof P & string]
+
 /** The DSL object passed to the withProps callback. */
 export type PropDSL = {
     /**
@@ -276,7 +281,10 @@ export type StaticRenderPartsFn<
  */
 export type MicrotagHost<
     Props extends Record<string, PropDef> = Record<never, never>,
-> = HTMLElement & RenderProps<Props>
+    Api extends object = Record<never, never>,
+> = keyof Api extends never ?
+    HTMLElement & RenderProps<Props> :
+    Omit<HTMLElement & RenderProps<Props>, keyof Api> & Api
 
 /**
  * A registered custom element class that also exposes, as static members,
@@ -286,9 +294,10 @@ export type MicrotagHost<
 export type MicrotagElementClass<
     Props extends Record<string, PropDef> = Record<never, never>,
     RefDefs extends Record<string, RefDef> = Record<never, never>,
+    Api extends object = Record<never, never>,
 > = {
-    new ():MicrotagHost<Props>
-    readonly prototype:MicrotagHost<Props>
+    new ():MicrotagHost<Props, Api>
+    readonly prototype:MicrotagHost<Props, Api>
     /** The custom element tag name, e.g. 'my-counter'. */
     readonly TAG:string
     /**
@@ -334,6 +343,8 @@ interface BuilderConfig {
     ctxDefs:Record<string, ContextToken<unknown>>
     renderFn?:RenderFn<any, any>
     formAssociated?:boolean
+    reflect?:string[]
+    inner?:string[]
 }
 
 /**
@@ -395,8 +406,13 @@ export class ComponentBuilder<
      *
      * @param fn Receives the prop DSL and returns the prop definitions.
      */
-    withProps<P extends Record<string, PropDef>> (
-        fn:(p:PropDSL) => P
+    withProps<
+        P extends Record<string, PropDef>,
+        R extends AttrProps<P> = never,
+        I extends Exclude<AttrProps<P>, R> = never,
+    > (
+        fn:(p:PropDSL) => P,
+        options?:{ reflect?:R[], inner?:I[] }
     ):ComponentBuilder<P, RefDefs, CtxDefs> {
         const defs = fn(propDSL)
         const coercers:Record<string, Coercer<unknown>> = {}
@@ -412,7 +428,9 @@ export class ComponentBuilder<
             coercers[name] = coercer
             propNames.push(name)
 
-            const kind = isPropOnly(def) ?
+            const kind = isPropOnly(def) || options?.inner?.includes(
+                name as I
+            ) ?
                 'prop-only' as const :
                 isStandardSchema(def) ?
                     'schema' as const :
@@ -435,6 +453,8 @@ export class ComponentBuilder<
             observed,
             propNames,
             propMetas,
+            reflect: options?.reflect,
+            inner: options?.inner,
             renderFn: undefined,
         })
     }
@@ -541,7 +561,7 @@ export class ComponentBuilder<
      * when there is a render function, `render` and `renderParts`
      * statics.
      */
-    setup (
+    setup<Api extends object = Record<never, never>> (
         fn:(ctx:SetupContext<
             Props,
             RefsMap<RefDefs>,
@@ -550,8 +570,8 @@ export class ComponentBuilder<
             FormAssoc extends true ?
                 FormAssociatedContext :
                 unknown
-        )) => void
-    ):MicrotagElementClass<Props, RefDefs> {
+        )) => Api|void
+    ):MicrotagElementClass<Props, RefDefs, Api> {
         const c = this._c
         const El = factory({
             props: c.coercers,
@@ -559,6 +579,8 @@ export class ComponentBuilder<
             refs: c.refDefs,
             contexts: c.ctxDefs,
             formAssociated: c.formAssociated,
+            reflect: c.reflect,
+            inner: c.inner,
             setup: fn as any,
         })
         Object.defineProperty(El, 'TAG', {
@@ -615,7 +637,7 @@ export class ComponentBuilder<
         ) {
             customElements.define(c.tag, El)
         }
-        return El as unknown as MicrotagElementClass<Props, RefDefs>
+        return El as unknown as MicrotagElementClass<Props, RefDefs, Api>
     }
 }
 

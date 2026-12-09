@@ -7,6 +7,7 @@ import { h, type VNode } from 'preact'
 import { useRef } from 'preact/hooks'
 import { isSignal } from './brand.js'
 import {
+    escapeText,
     propValues,
     splitProps,
     type EventMap,
@@ -22,6 +23,7 @@ export type {
     PreactComponent,
     PreactElementClass,
     PreactProps,
+    TextChildren,
     ToPreactOptions,
 } from './preact-shared.js'
 
@@ -30,6 +32,8 @@ interface State {
     live:boolean
     /** the inner HTML, fixed once the host is live */
     html:string
+    /** the joined text children of the render that committed the host */
+    text:string
     inner?:{ readonly __html:string }
 }
 
@@ -65,8 +69,15 @@ export function toPreact<
 > (El:C, options?:ToPreactOptions<E>):PreactComponent<C, E> {
     const events:EventMap = options?.events ?? {}
     return (props:Record<string, unknown>):VNode<any> => {
-        const { own, on, rest } = splitProps(El, events, props)
-        const s = useRef<State>({ live: false, html: '' }).current!
+        const { own, on, rest, text } = splitProps(El, events, props)
+        const s = useRef<State>({ live: false, html: '', text }).current!
+        if (!s.live) s.text = text
+        else if (text !== s.text) {
+            throw new Error(
+                `microtags/preact: <${El.TAG}> text children are fixed ` +
+                'once rendered. Pass a changing label as a declared prop.'
+            )
+        }
         const vprops:Record<string, unknown> = { ...rest }
         for (const k in own) vprops[k] = hide(own[k])
         for (const k in on) vprops['on' + k] = on[k]
@@ -82,7 +93,8 @@ export function toPreact<
                         if (rest[k] != null) extra[k] = String(rest[k])
                     }
                     s.html = El.renderParts(
-                        propValues(own), { attrs: extra }
+                        propValues(own),
+                        { attrs: extra, children: escapeText(s.text) }
                     ).html
                 }
                 return s.html
