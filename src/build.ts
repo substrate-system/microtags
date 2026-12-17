@@ -204,6 +204,11 @@ export function transform (
 
 const SUPPORT = 'microtags/render-support'
 
+// Entries whose `define` starts a chain the transform strips. The
+// generic entry shares `define` with the default one; only its signal
+// engine differs (ADR-013).
+const DEFINE_SOURCES = new Set(['microtags', 'microtags/generic'])
+
 function importsSupport (sf:TypeScript.SourceFile):boolean {
     return sf.statements.some(node =>
         ts.isImportDeclaration(node) &&
@@ -220,7 +225,7 @@ function findDefineAliases (
         if (
             ts.isImportDeclaration(node) &&
             ts.isStringLiteral(node.moduleSpecifier) &&
-            node.moduleSpecifier.text === 'microtags' &&
+            DEFINE_SOURCES.has(node.moduleSpecifier.text) &&
             node.importClause?.namedBindings &&
             ts.isNamedImports(
                 node.importClause.namedBindings
