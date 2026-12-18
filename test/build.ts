@@ -76,6 +76,56 @@ const El = d('my-el')
         'no .render() call with aliased define')
 })
 
+test('strip: define from microtags/generic is stripped', t => {
+    const input = `
+import { define } from 'microtags/generic'
+const El = define('my-el')
+    .render(() => '<p>hi</p>')
+    .setup(() => {})
+`
+    const result = transform(input)
+    t.ok(!hasRenderInDefineChain(result.code),
+        'no .render() call in a generic define chain')
+    t.ok(result.code.includes('.setup('), 'setup call is preserved')
+    t.equal(result.warnings.length, 0, 'no warnings')
+})
+
+test('strip: aliased define from microtags/generic', t => {
+    const input = `
+import { define as d } from 'microtags/generic'
+const El = d('my-el')
+    .render(() => '<p>hi</p>')
+    .setup(() => {})
+`
+    const result = transform(input)
+    t.ok(!hasRenderInDefineChain(result.code),
+        'no .render() call with an aliased generic define')
+})
+
+test('keep: generic client:true link keeps render and adds support', t => {
+    const input = `import { define } from 'microtags/generic'
+const El = define('my-el')
+    .render(() => '<p>hi</p>', { client: true })
+    .setup(() => {})
+`
+    const result = transform(input)
+    t.ok(hasRenderInDefineChain(result.code), '.render() is kept')
+    t.ok(result.code.includes("import 'microtags/render-support'"),
+        'support import is added')
+})
+
+test('no strip: define from another entry is left alone', t => {
+    const input = `
+import { define } from 'microtags/context'
+const El = define('my-el')
+    .render(() => '<p>hi</p>')
+    .setup(() => {})
+`
+    const result = transform(input)
+    t.ok(hasRenderInDefineChain(result.code),
+        'a define from another module keeps its .render()')
+})
+
 test('keep: client:true preserves .render()', t => {
     const input = `
 import { define } from 'microtags'

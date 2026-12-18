@@ -222,9 +222,10 @@ one re-runs or is disposed.
 `signals(alien)` from `microtags/signals/alien` registers alien-signals
 for the generic entries too.
 
-The [build transform](#microtagsbuild) only strips render links from
-`define` imported from `microtags`, so a component that imports
-`microtags/generic` keeps its render link in the client bundle.
+The [build transform](#microtagsbuild) strips render links from
+`define` imported from `microtags` or `microtags/generic`, so a
+component on either engine leaves its server render out of the client
+bundle.
 
 
 ## Get Started
@@ -1945,10 +1946,12 @@ microtags on the Preact [signal engine](#generic-entries): register it
 with `signals(preact)` first, and import `define` in the component
 module from `microtags/generic`. Then pass a signal straight to a
 declared prop. The component's effects re-run when the app writes it.
-The build transform does not handle `microtags/generic`, so it adds no
-render support import: a client-only `render`, as below, needs
-[`microtags/render-support`](#microtagsrender-support) imported by
-hand. A `hydrate` over server markup does not.
+A client-only `render`, as below, needs the component's render link
+and [`microtags/render-support`](#microtagsrender-support). When the
+build transform runs on the component, give its `.render()`
+`{ client: true }` so the link is kept; the transform then adds the
+support import. Without the transform, import it by hand. A `hydrate` over
+server markup does not.
 
 ```ts
 import './signals.js'  // calls signals(preact), see "Generic entries"
@@ -1989,8 +1992,8 @@ for (const w of result.warnings) {
 ```
 
 **Strip rule:** a `.render(...)` call is removed when it is a link in a
-call chain rooted at a `define(...)` call imported from `microtags`,
-with import aliases tracked. Nothing else named `render` is touched.
+call chain rooted at a `define(...)` call imported from `microtags` or
+`microtags/generic`, with import aliases tracked. Nothing else named `render` is touched.
 
 **Keep rule (union):** the call is kept when its options argument is an
 object literal containing `client: true`, or when the string literal
