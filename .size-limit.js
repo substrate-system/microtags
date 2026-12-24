@@ -20,8 +20,14 @@ export default [
         // rounded up to the next 0.05 kB; 4.62 kB with host content
         // rendered around caller content (ADR-014); 4.76 kB with
         // reflected and inner props (ADR-015); 4.79 kB merged with the
-        // Host API (ADR-016)
-        limit: '4.8 kB',
+        // Host API (ADR-016); 4.81 kB attaching host content with the
+        // caller's nodes in place (ADR-014); 4.87 kB parsing through
+        // a Trusted Types policy (ADR-018); 4.92 kB parsing in an
+        // inert HTML document (ADR-018); 4.92 kB naming the directive
+        // when the page refuses that policy; 4.98 kB finding
+        // mixed-case props on an XHTML page (ADR-018), rounded up to
+        // the next 0.05 kB
+        limit: '5 kB',
     },
     {
         name: 'microtags/generic',
@@ -30,8 +36,14 @@ export default [
         // from a min file, 3.04 kB from the split ESM build, rounded
         // up to the next 0.05 kB; 3.17 kB with host content
         // (ADR-014); 3.30 kB with reflected and inner props (ADR-015);
-        // 3.34 kB merged with the Host API (ADR-016)
-        limit: '3.35 kB',
+        // 3.34 kB merged with the Host API (ADR-016); 3.38 kB
+        // attaching host content with the caller's nodes in place
+        // (ADR-014); 3.44 kB parsing through a Trusted Types policy
+        // (ADR-018); 3.47 kB parsing in an inert HTML document
+        // (ADR-018); 3.48 kB naming the directive when the page
+        // refuses that policy; 3.52 kB finding mixed-case props on an
+        // XHTML page (ADR-018), rounded up to the next 0.05 kB
+        limit: '3.55 kB',
     },
     {
         name: 'microtags/htm',
@@ -54,8 +66,11 @@ export default [
         // in holes (ADR-013); 5.49 kB recording the built-in engine;
         // 5.53 kB binding a thunk in a component prop hole; 5.54 kB
         // refusing to load beside Preact signals; 5.46 kB measured
-        // from the split ESM build, rounded up to the next 0.05 kB
-        limit: '5.5 kB',
+        // from the split ESM build; 5.51 kB naming the directive when
+        // the page refuses the Trusted Types policy (ADR-018); 5.53 kB
+        // merged with the inert HTML document parse (ADR-018), rounded
+        // up to the next 0.05 kB
+        limit: '5.55 kB',
     },
     {
         name: 'microtags/preact (browser)',
@@ -74,16 +89,22 @@ export default [
         // render helpers, browser templater and signal API; measured
         // 8.91 kB, rounded up to the next 0.05 kB; 9.08 kB with host
         // content (ADR-014); 9.2 kB with reflected and inner props
-        // (ADR-015); 9.28 kB merged with the Host API (ADR-016)
-        limit: '9.3 kB',
+        // (ADR-015); 9.28 kB merged with the Host API (ADR-016); 9.36 kB
+        // naming the directive when the page refuses the Trusted Types
+        // policy (ADR-018)
+        limit: '9.4 kB',
     },
     {
         name: 'microtags/bundle/preact',
         path: 'dist/bundle/preact.min.js',
         // the same file on Preact signals; measured 9.00 kB, rounded
         // up to the next 0.05 kB; 9.10 kB with host content (ADR-014); 9.25 kB with reflected and inner props
-        // (ADR-015); 9.30 kB merged with the Host API (ADR-016)
-        limit: '9.35 kB',
+        // (ADR-015); 9.30 kB merged with the Host API (ADR-016);
+        // 9.39 kB parsing in an inert HTML document and naming the
+        // directive when the page refuses the Trusted Types policy
+        // (ADR-018); 9.41 kB matching mixed-case names on an XHTML
+        // page (ADR-018)
+        limit: '9.45 kB',
     },
     {
         name: 'microtags/min/alien',

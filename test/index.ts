@@ -2258,6 +2258,16 @@ test('region: a missing moveBefore falls back to insertBefore', t => {
     t.equal(after[2], b, 'b is third')
 })
 
+test('region: a template tag in upper case is patched in place', t => {
+    const box = document.createElement('div')
+    const n = signal(1)
+    mount(box, bhtml`${() => bhtml`<P>${n.value}</P>`}`)
+    const p = box.querySelector('p')
+    n.value = 2
+    t.ok(p, 'created')
+    t.equal(box.querySelector('p'), p, 'same node')
+})
+
 test('region: unkeyed same-tag children are patched in place', t => {
     const box = document.createElement('div')
     const cls = signal('one')
@@ -3165,6 +3175,25 @@ test('empty host: whitespace-only host is rendered', t => {
     box.remove()
 })
 
+test('empty host: a nested element connects once, under the host', t => {
+    const tag = 'test-empty-host-nested'
+    const parents:(Node|null)[] = []
+    customElements.define('test-empty-host-kid', class extends HTMLElement {
+        connectedCallback () { parents.push(this.parentNode) }
+    })
+    define(tag)
+        .render(() => bhtml`<test-empty-host-kid></test-empty-host-kid>`)
+        .setup(() => {})
+    const host = document.createElement(tag)
+    const space = document.createTextNode('\n   ')
+    host.appendChild(space)
+    document.body.appendChild(host)
+    t.equal(parents.length, 1, 'nested element connected once')
+    t.ok(parents[0] === host, 'its parent was the host')
+    t.equal(space.parentNode, null, 'host whitespace is gone')
+    host.remove()
+})
+
 test('empty host: a host with server markup is not rendered over', t => {
     const tag = 'test-empty-host-server'
     let seen:Element|undefined
@@ -3396,6 +3425,74 @@ test('host content: reconnect after teardown does not render again',
         t.ok(host.querySelector('.slot b') === b, 'content kept')
         host.remove()
     })
+
+test('host content: a nested element connects with the content inside it',
+    t => {
+        const tag = 'test-hc-nested'
+        const seen:Node[][] = []
+        customElements.define('test-hc-area', class extends HTMLElement {
+            connectedCallback () {
+                seen.push([...this.childNodes])
+                this.replaceChildren(document.createElement('p'))
+            }
+        })
+        define(tag)
+            .withRefs(r => ({ btn: r.one() }))
+            .render(({ children }) => bhtml`<button data-ref="btn">go</button>
+                <test-hc-area>${braw(children)}</test-hc-area>`)
+            .setup(() => {})
+        const host = document.createElement(tag)
+        const nodes = [
+            document.createTextNode('hello '),
+            document.createElement('b'),
+            document.createTextNode(' there')
+        ]
+        host.append(...nodes)
+        document.body.appendChild(host)
+        t.equal(seen.length, 1, 'nested element connected once')
+        t.equal(seen[0]?.length, nodes.length, 'saw every caller node')
+        t.ok(nodes.every((n, i) => n === seen[0]?.[i]),
+            'saw the caller nodes themselves, in order')
+        host.remove()
+    })
+
+test('host content: a custom element in the content is not adopted', t => {
+    const tag = 'test-hc-adopted'
+    let adopted = 0
+    customElements.define('test-hc-kid', class extends HTMLElement {
+        adoptedCallback () { adopted++ }
+    })
+    kidsShell(tag)
+    const host = document.createElement(tag)
+    const kid = document.createElement('test-hc-kid')
+    host.appendChild(kid)
+    document.body.appendChild(host)
+    t.ok(kid.parentNode === host.querySelector('.slot'),
+        'sits where children was placed')
+    t.equal(adopted, 0, 'never moved through another document')
+    host.remove()
+})
+
+test('host content: a throwing render leaves the host untouched', t => {
+    const tag = 'test-hc-throws'
+    const boom = new Error('render failed')
+    define(tag)
+        .withRefs(r => ({ btn: r.one() }))
+        .render(():string => { throw boom })
+        .setup(() => {})
+    const host = document.createElement(tag)
+    const b = document.createElement('b')
+    host.appendChild(b)
+    let caught:unknown = null
+    try {
+        (host as any).connectedCallback()
+    } catch (err) {
+        caught = err
+    }
+    t.ok(caught === boom, 'connect throws the render error')
+    t.equal(host.childNodes.length, 1, 'host still has one child')
+    t.ok(host.firstChild === b, 'it is the original node')
+})
 
 test('host content: no r.one refs leaves a non-empty host alone', t => {
     const tag = 'test-hc-norefs'

@@ -23,6 +23,7 @@ consume these and `CONTEXT.md` for the project glossary.
 | [ADR-015][adr-015] | Reflected and inner props | 2026-12-08 |
 | [ADR-016][adr-016] | Host API from the setup return value | 2026-12-08 |
 | [ADR-017][adr-017] | Text children in the Preact adapter (amends ADR-010) | 2026-12-08 |
+| [ADR-018][adr-018] | One pass-through Trusted Types policy for parsed HTML | 2026-12-23 |
 
 [adr-006]: ADR-006-hono-html-scaffold.md
 [adr-007]: ADR-007-client-templater.md
@@ -36,3 +37,4 @@ consume these and `CONTEXT.md` for the project glossary.
 [adr-015]: ADR-015-reflected-and-inner-props.md
 [adr-016]: ADR-016-host-api.md
 [adr-017]: ADR-017-preact-text-children.md
+[adr-018]: ADR-018-trusted-types-policy.md

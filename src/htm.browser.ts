@@ -8,6 +8,7 @@ import {
 } from './reactivity.js'
 import { thunkSignal } from './brand.js'
 import type { MicrotagElementClass } from './builders.js'
+import { parse } from './parse.js'
 import { register } from './render-support.js'
 import type { PropDef } from './types.js'
 
@@ -231,7 +232,7 @@ const _bound = new WeakMap<Element, Record<string, unknown>>()
 // re-render keeps what the visitor typed and a new value still wins.
 function _ctl (el:Element, k:string):boolean {
     return /^(value|checked|selected)$/.test(k) &&
-        /^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(el.tagName)
+        /^(input|textarea|select|option)$/.test(el.localName)
 }
 
 // Write an attribute; with `keep`, only if it does not already match.
@@ -259,6 +260,8 @@ function _setAttr (
     const s = v === false || v == null ?
         null :
         v === true ? '' : String(v)
+    // as `setAttribute` does by itself, but only in an HTML document
+    if (el instanceof HTMLElement) k = k.toLowerCase()
     if (keep && el.getAttribute(k) === s) return
     if (s === null) el.removeAttribute(k)
     else el.setAttribute(k, s)
@@ -271,13 +274,6 @@ function _listen (el:Element, k:string, fn:unknown, offs:Off[]):void {
     offs.push(() => el.removeEventListener(type, handler))
 }
 
-function _parse (s:string):DocumentFragment {
-    const tpl = document.createElement('template')
-    tpl.innerHTML = s
-    // importNode upgrades defined custom elements synchronously
-    return document.importNode(tpl.content, true)
-}
-
 // Flatten a child value into the items a range holds: node
 // descriptions, regions (functions), parsed raw HTML and text.
 function _items (c:unknown, out:unknown[] = []):unknown[] {
@@ -287,7 +283,7 @@ function _items (c:unknown, out:unknown[] = []):unknown[] {
     } else if (_isMarkup(c)) {
         // a node description, else HTML (`raw`, or server markup)
         if (c._n) _items(c._n, out)
-        else out.push(..._parse(String(c)).childNodes)
+        else out.push(...parse(String(c)).childNodes)
     } else if (isSignal(c)) {
         // a region, like a function
         out.push(() => c.value)
@@ -386,7 +382,7 @@ function _createHost (
             children: kids.length > 0 ? `<!--[c-->${inner}<!--]-->` : inner,
             attrs: Object.keys(attrs).length > 0 ? attrs : undefined,
         })
-        host = _parse(String(out)).firstElementChild!
+        host = parse(String(out)).firstElementChild!
     })
     _bindHost(host, type, p, offs)
     return host
@@ -427,8 +423,10 @@ function _key (x:unknown):string | null {
     return null
 }
 
+// Compared with `localName`, which is lower case in HTML and XML
+// documents alike; `tagName` is upper case only in an HTML one.
 function _tag (x:VNode):string {
-    return (_isMicrotag(x.t) ? x.t.TAG : x.t as string).toUpperCase()
+    return (_isMicrotag(x.t) ? x.t.TAG : x.t as string).toLowerCase()
 }
 
 // Find a host's children range, opened by its own marker so a region
@@ -463,7 +461,7 @@ function _patch (old:Node, item:unknown, offs:Off[]):Node | null {
         return old
     }
     const v = item as VNode
-    if (!(old instanceof Element) || old.tagName !== _tag(v)) return null
+    if (!(old instanceof Element) || old.localName !== _tag(v)) return null
     if (_isMicrotag(v.t)) {
         _bindHost(old, v.t, v.p, offs)
         const r = _range(old)
@@ -626,16 +624,16 @@ function _adopt (
         n = _skip(n, end)
         const v = item as VNode
         const tag = _tag(v)
-        if (!(n instanceof Element) || n.tagName !== tag) {
+        if (!(n instanceof Element) || n.localName !== tag) {
             console.warn(
-                `microtags: adopt: expected <${tag.toLowerCase()}>, ` +
+                `microtags: adopt: expected <${tag}>, ` +
                 `found ${n instanceof Element ? `<${n.localName}>` : 'none'}`
             )
             // look ahead for the expected tag, stepping over regions;
             // if none, try the next item against the same node
             let m = n
             while (m && m !== end && (
-                !(m instanceof Element) || m.tagName !== tag
+                !(m instanceof Element) || m.localName !== tag
             )) {
                 m = (m instanceof Comment && /^\[c?$/.test(m.data) &&
                     _close(m)) || m

@@ -70,6 +70,8 @@ This package adds some provisions for serverside rendering.
   * [Checking refs in tests](#checking-refs-in-tests)
 - [Typed Events](#typed-events)
 - [Templates](#templates)
+- [Content Security Policy](#content-security-policy)
+- [XHTML Pages](#xhtml-pages)
 - [Subpath Exports](#subpath-exports)
   * [`microtags/context`](#microtagscontext)
   * [`microtags/render`](#microtagsrender)
@@ -1273,8 +1275,10 @@ A host the page filled itself, such as
 `<my-button>Save</my-button>`, is rendered around that content when
 the render link was kept and at least one `r.one` ref does not resolve.
 The render function receives the content as `children`, and the
-caller's original nodes (not copies) are moved to where it put them. A
-render function that ignores `children` drops the content.
+caller's original nodes (not copies) are moved to where it put them. The
+output is attached to the host with those nodes already in place, so a
+custom element that wraps `children` finds them inside it when it
+connects. A render function that ignores `children` drops the content.
 
 ```ts
 define('my-button')
@@ -1441,6 +1445,61 @@ render clones real DOM nodes rather than re-parsing HTML, and the `update`
 callback function mutates the DOM through properties like `textContent`.
 Nothing concatenates strings into markup, so there is no string-injection
 XSS vector.
+
+
+## Content Security Policy
+
+Components and templates render in the browser on a page that enforces
+[Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API).
+With only `require-trusted-types-for 'script'` there is nothing to set
+up. If the page also lists the policy names it allows, add `microtags`:
+
+```
+Content-Security-Policy: require-trusted-types-for 'script'; trusted-types microtags
+```
+
+If the list leaves `microtags` out, a component or template that has to
+render in the browser throws an error that starts with
+`trusted-types microtags:`, followed by the browser's own message, and
+nothing is rendered. A host's error is uncaught and shows in the
+console; an error from `mount` reaches its caller. To fix it, add
+`microtags` to the `trusted-types` directive of the page's policy.
+
+The policy is created the first time microtags parses HTML, so a page
+that only hydrates server markup does not need it, with one exception:
+a template that holds a `raw()` value. `mount` parses that value to find
+the nodes it covers in the server markup, so such a page has to allow
+`microtags` too.
+
+The policy returns its input unchanged and does not sanitize: escaping
+is the job of the [`html` templater](#microtagshtm) and of your render
+functions.
+
+A page that loads two copies of microtags creates the policy twice. If
+that page lists policy names, it also needs `'allow-duplicates'`:
+
+```
+trusted-types microtags 'allow-duplicates'
+```
+
+This does not cover a clientside mount through
+[`microtags/preact`](#microtagspreact), where Preact writes the HTML
+itself. See [ADR-018](./docs/adr/ADR-018-trusted-types-policy.md).
+
+## XHTML Pages
+
+Components and templates also render on a page served as
+`application/xhtml+xml`, with nothing to set up. Render functions still
+return HTML, not XML: `<br>`, a boolean attribute with no value, a bare
+`&` and `&nbsp;` all work. Write tag names in lower case in `html`
+templates, since an XHTML page does not change their case.
+
+Mixed-case prop and attribute names, such as `maxLen` or `readOnly`,
+work in render functions and `html` templates as they do on an HTML
+page. In the markup of the page itself, server-rendered markup
+included, the browser reads XML and keeps their case. A component finds
+its declared props there either way, but a built-in attribute has to be
+lower case: `readonly`, not `readOnly`.
 
 
 ## Subpath Exports

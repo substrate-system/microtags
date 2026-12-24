@@ -53,7 +53,9 @@ runs setup.
   render. No children and no extra attrs.
 - **Output.** Only `html` is written, as inner HTML. The parts' `tag`
   and `attrs` are ignored: the host exists and core does not rewrite
-  its attributes.
+  its attributes. The output is built detached and attached in one
+  step, as the "Identity" bullet of
+  [ADR-014](./ADR-014-host-content.md) describes.
 - **Once.** After the first render the host is not empty, so a host
   torn down and reconnected later is not rendered again.
 - **Statics are read at connect time** from `this.constructor`. The

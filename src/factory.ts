@@ -6,6 +6,7 @@ import {
     type Callable,
 } from './reactivity.js'
 import { runAll } from './util.js'
+import { parse } from './parse.js'
 import { makeSetupContext } from './setup-context.js'
 import {
     resolveContextSignal,
@@ -61,6 +62,14 @@ export interface FactoryConfig<Props extends FactoryProps = FactoryProps> {
 
 const refSel = (key:string, def:RefDef) =>
     def.selector ?? `[data-ref="${key}"]`
+
+/**
+ * The name a prop's attribute has on `el`. `parse` lower-cases names and
+ * an XML document matches them by case, so on an XHTML page a mixed-case
+ * prop is lower case in rendered output, and as written in the page.
+ */
+const attrName = (el:Element, name:string) =>
+    el.hasAttribute(name) ? name : name.toLowerCase()
 
 /**
  * Collect resolved DOM refs from within a host element.
@@ -166,7 +175,7 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             // Hydrate prop signals from attributes; preserve any
             // programmatically-set value when the attribute is absent.
             for (const [name, coercer] of Object.entries(propDefs)) {
-                const attrVal = this.getAttribute(name)
+                const attrVal = this.getAttribute(attrName(this, name))
                 if (attrVal !== null && !this._bound[name]()) {
                     this._props[name].value = coercer(attrVal)
                 }
@@ -177,13 +186,14 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                 const coercer = propDefs[name]
                 cleanups.push(effect(() => {
                     const v = this._props[name].value
-                    if (Object.is(v, coercer(this.getAttribute(name)))) {
+                    const attr = attrName(this, name)
+                    if (Object.is(v, coercer(this.getAttribute(attr)))) {
                         return
                     }
                     if (Object.is(v, coercer(null))) {
-                        this.removeAttribute(name)
+                        this.removeAttribute(attr)
                     } else {
-                        this.setAttribute(name, v === true ? '' : String(v))
+                        this.setAttribute(attr, v === true ? '' : String(v))
                     }
                 }))
             }
@@ -233,14 +243,18 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                 ))) {
                     const v:any = {}
                     for (const k in propDefs) v[k] = (this as any)[k]
-                    // Detach the caller's nodes; they replace the
-                    // placeholder in the output, so identity is kept.
                     const kids = html ? [...this.childNodes] : []
-                    this.innerHTML = rp(v, kids[0] && {
+                    // Build the output detached and attach it last, so
+                    // a custom element in it connects with the caller's
+                    // nodes already in place. The fragment belongs to
+                    // this document, so moving them through it fires no
+                    // `adoptedCallback`.
+                    const f = parse(rp(v, kids[0] && {
                         children: '<template data-mt-children></template>',
-                    }).html
-                    this.querySelector('template[data-mt-children]')
+                    }).html)
+                    f.querySelector('template[data-mt-children]')
                         ?.replaceWith(...kids)
+                    this.replaceChildren(f)
                 }
 
                 const refs = collectRefs(this, refDefs)

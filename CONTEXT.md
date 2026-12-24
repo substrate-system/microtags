@@ -75,8 +75,8 @@ _Avoid_: query, element ref, handle
 The child nodes a page puts in a host, such as `Save` in
 `<my-button>Save</my-button>`. When the class kept its render link and an
 `r.one` ref does not resolve, core renders the host and passes the content
-to the render function as `children`; the original nodes are moved into the
-output.
+to the render function as `children`; the output is attached to the host with
+the original nodes already in place.
 _Avoid_: slot (this is light DOM), children (the render argument)
 
 **Statics**:

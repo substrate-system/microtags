@@ -67,7 +67,7 @@ support module at load; the browser templater calls its `register` in
 `_createHost`. `test/index.ts` and `test/ssr.ts` import the server
 templater, so a test that needs "nothing registered" must clear the
 symbol (browser) or run a fixture in its own process (SSR, see
-`test/fixtures/render-unregistered.ts`). Core is within about 20 B of
+`test/fixtures/render-unregistered.ts`). Core is within about 25 B of
 its size limit, so prefer the shortest equivalent code there.
 README's size table is filled by `scripts/inject-size.ts` (run by the
 `version` script): each `MARKERS` row is keyed on a `.size-limit.js`
@@ -242,6 +242,48 @@ suites build from `src/index.ts`), so they cover the whole returned API,
 -- bundle` rebuilds just the Preact bundle, for a quick mutant check.
 `test/bundles.ts` fails on any other `*.min.js` in `dist/`.
 
+### Page environments (`test/env/`)
+
+`npm run test:env` serves one body (`page.html`) with the content type
+and headers of each entry in `pages.ts`, runs `checks.ts` on it in
+chromium, and compares the resulting nodes with those of the first
+entry, the plain page. An entry with a `fixture` gets `<fixture>.html`
+and `<fixture>.ts` instead, and its nodes are not compared; use one when
+a page must behave differently from the plain page. Each fixture script
+records its cases with `check` from `cases.ts` and calls `finish()`
+last. An error from a host's `connectedCallback` reaches no caller, so
+read it from a window `error` listener. It needs `dist/` and Playwright's
+chromium, and is not in the gate: run it by hand after `npm run build`.
+`npm run test:env -- <path without the slash>` runs the baseline and
+the named pages only. If esbuild fails in the pipe, `node` runs nothing
+and exits 0, so look for the TAP output.
+
+To add a page, add an entry to `PAGES`. An uncaught error,
+`console.error` or `securitypolicyviolation` event fails the page unless
+a regex in the entry's `expected` matches it, and an `expected` regex
+that matches nothing fails it too. The runner also fails a page whose
+`document.contentType` is not the entry's `type`. The browser logs a CSP violation as a
+`console.error` besides firing the event, so declare both.
+`console.warn` is printed only. Keep `page.html` well-formed XML and
+`checks.ts` a classic script with no Node globals: chromium runs no
+module scripts in XML documents. The components in `checks.ts` skip the
+build transform, so it imports `microtags/render-support` itself.
+
+`npm run test:env-faults` checks the runner: each `fault-*` entry in
+`FAULTS` breaks one thing and must make the runner exit 1 for that
+reason, while `/expected` must pass. Run it after changing `run.ts`, and
+add a fault for each new way a page can fail.
+
+Every browser suite, `npm test` included, needs the chromium build of
+the installed Playwright. There is no lockfile, so a fresh install can
+bring a newer Playwright and fail with "Executable doesn't exist": run
+`npx playwright install chromium` in the checkout that fails, since
+another one may hold a Playwright that wants an older build. To keep the
+browser inside a worktree instead, set `PLAYWRIGHT_BROWSERS_PATH=0` for
+that command and for every test run. Reinstalling `node_modules` removes
+that copy, and a plain `npm test`, such as redeye's gate, does not find
+it.
+
 ### Browser templater (`src/htm.browser.ts`)
 
 Selected for `microtags/htm` by the `browser` export condition (listed
@@ -312,6 +354,19 @@ when the bound value matches the server. A static control value is
 still passed to `_setAttr` on adopt (to seed the record), or a
 region's next run would overwrite the visitor's edit; test that case
 with an adopted region, not only a top-level `mount`.
+
+Attribute names have the same trap: `parse` lower-cases them, but
+`getAttribute` and `setAttribute` keep case in an XML document. In core
+go through `attrName` (`src/factory.ts`) to reach a prop's attribute; in
+the templater `_setAttr` lower-cases names for HTML elements only, since
+an adopted SVG element's names (`viewBox`) are case-sensitive.
+Adoption parses `raw()` values, so it needs the Trusted Types policy;
+nothing else in hydration may call `parse`.
+
+Compare tags by `localName` with a lower-case name (`_tag`, `_ctl`),
+never by `tagName`: an XML document does not upper-case `tagName`, so on
+an XHTML page an upper-case comparison never matches. `npm test` runs on
+an HTML page and cannot catch this; `npm run test:env` does.
 
 ### Build entry (`src/build.ts`)
 
@@ -659,12 +714,35 @@ renders, since it passes on the pre-ADR-011 factory too.
 ### Host content (`src/factory.ts`, ADR-014)
 
 `tryRunSetup` renders a non-empty host only when the class kept its
-render link and an `r.one` ref does not resolve. The caller's nodes are
-detached, a `<template data-mt-children>` is passed as `children`, and
-the nodes replace it afterwards, so identity is kept. Tests are the
+render link and an `r.one` ref does not resolve. A
+`<template data-mt-children>` is passed as `children`, `parse` turns the
+output into a detached fragment, and the caller's nodes replace the
+placeholder there, so identity is kept. The output is attached last,
+with the caller's nodes already in place: attaching first connects a
+nested custom element on the placeholder. The fragment must belong to
+the page's document (`parse` uses `importNode`): in a template's own
+`content`, which is another document, custom elements among the nodes
+get `adoptedCallback` twice. An empty host takes the same path. Tests are the
 `host content:` cases in `test/index.ts`. A fresh worktree needs
 `npm run build` before `npm test` typechecks. Each core addition moves
-four size entries (`microtags`, `generic`, both bundles).
+four size entries (`microtags`, `generic`, both bundles). Brotli sizes
+of the bundles swing by tens of bytes when equivalent statements are
+reordered, and with the installed signals version (no lockfile), so
+measure the base commit in the same install and try equivalent orders
+before raising a limit.
+
+### HTML strings to nodes (`src/parse.ts`, ADR-018)
+
+`parse` is the only place an HTML string becomes nodes. It parses in a
+`<template>` of an inert HTML document, because a template of the page's
+own document parses XML on an XHTML page. Core's host fill
+and the browser templater both call it; never assign `innerHTML`
+elsewhere in `src/`, or that code fails on a page that enforces Trusted
+Types. The module must import nothing: core must stay free of render
+support, and a module without `reactivity.js` needs no generic twin. Its
+policy is per package copy on purpose, so do not put it under a global
+symbol. `npm test` does not enforce Trusted Types: after changing
+`parse` or a caller, run `npm run build && npm run test:env`.
 
 ### Host teardown (`src/factory.ts`)
 

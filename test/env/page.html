@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>microtags page environment</title>
+</head>
+<body>
+    <env-empty></env-empty>
+    <env-content><b id="caller">Save</b></env-content>
+    <div id="mount"></div>
+    <div id="region"></div>
+    <div id="adopt">
+        <p><!--[--><b>1</b><!--]--></p>
+        <env-adopted><u><!--[c--><i><!--[-->1<!--]--></i><!--]--></u></env-adopted>
+    </div>
+    <div id="control"></div>
+    <div id="mixed-prop"></div>
+    <env-authored maxLen="7"></env-authored>
+    <div id="mixed-attr"></div>
+    <div id="mixed-svg"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg></div>
+    <script src="/checks.js"></script>
+</body>
+</html>
