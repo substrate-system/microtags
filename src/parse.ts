@@ -2,7 +2,8 @@
 // nothing never creates it. Hydration parses only `raw` values.
 let policy:any
 // An inert HTML document. Its templates use the HTML parser even when the
-// page itself is an XML document.
+// page itself is an XML document. Made through a new, empty document: a
+// named element on the page can shadow `document.implementation`.
 let doc:Document
 
 /**
@@ -17,7 +18,7 @@ let doc:Document
  * policy. Nothing is parsed then.
  */
 export const parse = (s:string):DocumentFragment => {
-    const t = (doc ??= document.implementation.createHTMLDocument())
+    const t = (doc ??= new Document().implementation.createHTMLDocument())
         .createElement('template')
     try {
         policy ??= (globalThis as any).trustedTypes?.createPolicy(
@@ -29,6 +30,11 @@ export const parse = (s:string):DocumentFragment => {
         throw Error('trusted-types microtags: ' + err)
     }
     t.innerHTML = policy ? policy.createHTML(s) : s
-    // importNode upgrades defined custom elements synchronously
-    return document.importNode(t.content, true)
+    // importNode upgrades defined custom elements synchronously. Taken from
+    // the prototype, since a named element can shadow it on `document`.
+    return Document.prototype.importNode.call(
+        document,
+        t.content,
+        true
+    ) as DocumentFragment
 }

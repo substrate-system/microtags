@@ -69,7 +69,8 @@ export default [
         // from the split ESM build; 5.51 kB naming the directive when
         // the page refuses the Trusted Types policy (ADR-018); 5.53 kB
         // merged with the inert HTML document parse (ADR-018), rounded
-        // up to the next 0.05 kB
+        // up to the next 0.05 kB; 5.55 kB with own keys only
+        // read as declared props
         limit: '5.55 kB',
     },
     {
@@ -91,7 +92,8 @@ export default [
         // content (ADR-014); 9.2 kB with reflected and inner props
         // (ADR-015); 9.28 kB merged with the Host API (ADR-016); 9.36 kB
         // naming the directive when the page refuses the Trusted Types
-        // policy (ADR-018)
+        // policy (ADR-018); 9.39 kB with own keys only read as
+        // declared props
         limit: '9.4 kB',
     },
     {

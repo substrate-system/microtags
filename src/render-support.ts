@@ -58,14 +58,15 @@ export function renderParts (
         attrs: extra,
     }))
     const attrs:Record<string, string> = Object.create(null)
-    for (const k in rec.m) {
-        const s = k in props ? _serialize(rec.m[k], props[k]) : null
+    // own keys only: a key on `Object.prototype` is not a declared prop
+    for (const [k, v] of Object.entries(rec.m)) {
+        const s = _serialize(v, props[k])
         if (s !== null) attrs[k] = s
     }
     for (const [k, v] of Object.entries(extra)) {
         if (_attrName.test(k)) attrs[k] ??= v
     }
-    return { tag: rec.t, attrs, html }
+    return { attrs, html, tag: rec.t }
 }
 
 /** Render a component's host tag around the output of its render link. */

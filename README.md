@@ -72,6 +72,7 @@ This package adds some provisions for serverside rendering.
 - [Templates](#templates)
 - [Content Security Policy](#content-security-policy)
 - [XHTML Pages](#xhtml-pages)
+- [Named Elements and Inherited Keys](#named-elements-and-inherited-keys)
 - [Subpath Exports](#subpath-exports)
   * [`microtags/context`](#microtagscontext)
   * [`microtags/render`](#microtagsrender)
@@ -1500,6 +1501,87 @@ page. In the markup of the page itself, server-rendered markup
 included, the browser reads XML and keeps their case. A component finds
 its declared props there either way, but a built-in attribute has to be
 lower case: `readonly`, not `readOnly`.
+
+## Named Elements and Inherited Keys
+
+Markup and scripts that you do not control can change what a component
+finds on its page. Two such changes do not affect a render, and there is
+nothing to set up:
+
+- **Named elements do not hide `document` from microtags.** An element
+  such as `<img name="importNode">` replaces `document.importNode` with
+  that image. microtags does not read those members from the page's
+  `document`, so an element that shadows one does not change a render.
+- **Inherited keys are never props.** Some old libraries leave
+  enumerable keys on `Object.prototype`. Such a key is not treated as a
+  declared prop and is not written on a host tag, whatever its value,
+  `null` included.
+
+Two kinds of named element can still stop a render:
+
+- A control inside a `<form>`, when the form is a `mount` container or
+  part of a template. The control shadows a member of that form:
+  `<input name="setAttribute">` replaces the form's `setAttribute`.
+- An element named after a global that the browser does not have. In a
+  browser without Trusted Types, a `name` or `id` of `trustedTypes`
+  makes every client render throw.
+
+Two kinds of inherited key are not supported. A page with an enumerable
+key of either kind on `Object.prototype` can throw or render wrongly:
+
+- `value`, `writable`, `get` or `set`. Every property descriptor written
+  as an object literal inherits these, in microtags and in most other
+  libraries.
+- The name of an option that microtags reads from a plain object, such as
+  `key` in an `html` template, or `reflect` and `inner` in `withProps`.
+  This covers any option name, not only these three.
+
+On a page with inherited keys, how you import the signals library matters
+too. Passing a namespace import to `signals()`, as in
+`import * as alien from 'alien-signals'`, makes esbuild add a helper to
+your bundle that loops over inherited keys as well. The helper throws
+before microtags runs. Named imports avoid it:
+
+```ts
+// signals.ts
+import {
+    signal as alienSignal,
+    computed as alienComputed,
+    effect as alienEffect,
+    effectScope,
+    setActiveSub,
+    startBatch,
+    endBatch,
+} from 'alien-signals'
+import { signals } from 'microtags/signals/alien'
+
+export const {
+    signal,
+    computed,
+    effect,
+    batch,
+    untracked,
+} = signals({
+    signal: alienSignal,
+    computed: alienComputed,
+    effect: alienEffect,
+    effectScope,
+    setActiveSub,
+    startBatch,
+    endBatch,
+})
+```
+
+The CommonJS files that `require` loads work with a key that is already
+there, as the ES modules do. The build tool entries, `microtags/build`,
+`microtags/esbuild` and `microtags/vite`, do not: they load TypeScript,
+which throws in the same way.
+
+The rule for inherited keys does not cover
+[`microtags/preact`](#microtagspreact), since Preact itself treats an
+inherited key as a prop of every element.
+[ADR-019](./docs/adr/ADR-019-supported-page-boundary.md) has the full
+list of names and the reasons.
 
 
 ## Subpath Exports

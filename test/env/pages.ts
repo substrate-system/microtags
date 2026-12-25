@@ -18,6 +18,16 @@ export interface EnvPage {
      * them matches fails the page, and so does one that matches nothing.
      */
     expected?:RegExp[]
+    /**
+     * Markup placed at the start of the body, outside every case's root.
+     * It must be well-formed XML, since the body is also served as XML.
+     */
+    prelude?:string
+    /**
+     * JavaScript expression that must be `true` in the page once it has
+     * finished. It proves that a hostile setup took effect.
+     */
+    holds?:string
     /** Script run before the page's own, to break it on purpose. */
     init?:string
     /** Milliseconds the page has to finish. */
@@ -32,6 +42,17 @@ const REQUIRE_TT = "require-trusted-types-for 'script'"
 const FORBID_NAME = {
     'content-security-policy': `${REQUIRE_TT}; trusted-types other`,
 }
+
+/** Every member of `document` that a named element took from microtags. */
+const MEMBERS = [
+    'implementation',
+    'importNode',
+    'createElement',
+    'createTextNode',
+    'createComment',
+    'createDocumentFragment',
+    'createTreeWalker',
+]
 
 /** The first page is the baseline the others are compared with. */
 export const PAGES:EnvPage[] = [
@@ -75,6 +96,26 @@ export const PAGES:EnvPage[] = [
         type: HTML,
         headers: FORBID_NAME,
         fixture: 'hydrated',
+    },
+    // each image shadows the member of `document` it is named after
+    {
+        path: '/named-elements',
+        type: HTML,
+        prelude: MEMBERS.map(name => `<img name="${name}" />`).join(''),
+        holds: `${JSON.stringify(MEMBERS)}.every(name =>
+            document[name] instanceof HTMLImageElement)`,
+    },
+    // an old library left enumerable keys on `Object.prototype`, two of
+    // them named like the control properties the templater keeps a record of
+    {
+        path: '/inherited-keys',
+        type: HTML,
+        init: `Object.prototype.envNull = null
+            Object.prototype.envOne = 1
+            Object.prototype.checked = true
+            Object.prototype.selected = true`,
+        holds: `({}).envNull === null && ({}).envOne === 1 &&
+            ({}).checked === true && ({}).selected === true`,
     },
 ]
 
@@ -140,5 +181,19 @@ export const FAULTS:EnvPage[] = [
             /^console\.error: .*img-src/,
             /^violation: img-src/,
         ],
+    },
+    // an `id` on an `img` shadows nothing, so the setup has no effect
+    {
+        path: '/fault-condition',
+        type: HTML,
+        prelude: '<img id="importNode" />',
+        holds: "typeof document.importNode !== 'function'",
+    },
+    // no fault: the prelude is on the page, and in no snapshot
+    {
+        path: '/condition',
+        type: HTML,
+        prelude: '<img name="envProbe" />',
+        holds: 'document.envProbe instanceof HTMLImageElement',
     },
 ]

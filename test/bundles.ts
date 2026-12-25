@@ -7,6 +7,7 @@
 import { test } from '@substrate-system/tapzero'
 import * as fs from 'fs'
 import * as path from 'path'
+import { execFile } from 'node:child_process'
 
 const DIST = path.resolve('dist')
 
@@ -166,3 +167,44 @@ for (const { name, marker, control, checked } of MARKERS) {
         }
     })
 }
+
+// These load `typescript`, whose own CommonJS file throws beside an
+// inherited key. They run in a build tool, not on a page or a server.
+const BUILD_TOOLS = ['./build', './esbuild', './vite']
+
+// The key has to be there before the entry loads, and it is page-wide
+// state, so each load gets a process of its own. Resolves to the names
+// the entry exports, or to the error.
+function loadCjs (file:string, setup:string):Promise<string> {
+    const code = `${setup}
+        const names = Object.keys(require(${JSON.stringify(file)}))
+        process.stdout.write(JSON.stringify(names))`
+    return new Promise(resolve => {
+        execFile('node', ['-e', code], (err, stdout) => {
+            resolve(err ? err.message : stdout)
+        })
+    })
+}
+
+test('CommonJS entries load beside an inherited key', async t => {
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+    const files = Object.entries<{ require?:string }>(pkg.exports)
+        .filter(([name]) => !BUILD_TOOLS.includes(name))
+        .flatMap(([, e]) => e.require ? [path.resolve(e.require)] : [])
+    t.ok(files.length > 0, 'the package has CommonJS entries')
+
+    // esbuild's export helper throws on the first two, and would export
+    // the third
+    const values = ['null', '1', '() => {}']
+    for (const file of new Set(files)) {
+        const [plain, ...beside] = await Promise.all([
+            loadCjs(file, ''),
+            ...values.map(v => loadCjs(file, `Object.prototype.old = ${v}`)),
+        ])
+        t.ok(plain.startsWith('["'), `${rel(file)} exports something`)
+        beside.forEach((got, i) => {
+            t.equal(got, plain,
+                `${rel(file)} exports the same beside ${values[i]}`)
+        })
+    }
+})

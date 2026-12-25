@@ -244,14 +244,15 @@ function _setAttr (
 ):void {
     if (_ctl(el, k)) {
         const o = el as unknown as Record<string, unknown>
-        const rec = _bound.get(el) ?? {}
+        const x = k !== 'value' ? !!v : String(v ?? '')
+        // no prototype: an inherited `checked` is not a bound value
+        const rec = _bound.get(el) ?? Object.create(null)
         _bound.set(el, rec)
-        const x = k === 'value' ? String(v ?? '') : !!v
         // adopting: compare with what the server wrote (`defaultValue`
         // and so on; a select has none), so a value the visitor typed
         // before hydration stays when the server value matches
         const d = o['default' + k[0].toUpperCase() + k.slice(1)]
-        if (k in rec ? !Object.is(rec[k], v) : !(keep && (d ?? o[k]) === x)) {
+        if (k in rec ? !Object.is(v, rec[k]) : !(keep && (d ?? o[k]) === x)) {
             o[k] = x
         }
         rec[k] = v
@@ -299,15 +300,18 @@ function _items (c:unknown, out:unknown[] = []):unknown[] {
     return out
 }
 
+// Methods of `document` are taken from `Document.prototype` here and
+// below: an `<img name="createElement">` on the page shadows the method
+// on `document` itself.
 function _create (c:unknown, offs:Off[]):Node[] {
     if (c instanceof Node) return [c]
     if (typeof c === 'function') return _region(c as () => unknown, offs)
     if (typeof c !== 'object' || c === null || !('t' in c)) {
-        return [document.createTextNode(String(c))]
+        return [Document.prototype.createTextNode.call(document, String(c))]
     }
     const { t, p, c: kids } = c as VNode
     if (_isMicrotag(t)) return [_createHost(t, p, kids, offs)]
-    const el = document.createElement(t as string)
+    const el = Document.prototype.createElement.call(document, t as string)
     // children first: a select's value needs its options
     _morph(el, null, null, kids, offs)
     _bindEl(el, p, offs)
@@ -396,12 +400,15 @@ function _region (
     offs:Off[],
     at?:[Node, Node]
 ):Node[] {
-    const start = at ? at[0] : document.createComment('[')
-    const end = at ? at[1] : document.createComment(']')
-    const frag = document.createDocumentFragment()
-    if (!at) frag.append(start, end)
+    // the second argument of `map` is the method's `this`
+    const [start, end] = at || ['[', ']'].map(
+        Document.prototype.createComment,
+        document
+    )
     let own:Off[] = []
     let adopt = !!at
+    const frag = Document.prototype.createDocumentFragment.call(document)
+    if (!at) frag.append(start, end)
     effect(() => {
         const v = fn()
         for (const off of own) off()
@@ -432,7 +439,8 @@ function _tag (x:VNode):string {
 // Find a host's children range, opened by its own marker so a region
 // in the host's render is not mistaken for it. Skips nested hosts.
 function _range (host:Element):[Node, Node] | null {
-    const w = document.createTreeWalker(
+    const w = Document.prototype.createTreeWalker.call(
+        document,
         host,
         NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT,
         {

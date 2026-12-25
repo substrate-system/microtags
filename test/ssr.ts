@@ -545,6 +545,42 @@ test('renderParts: a true boolean is the empty string', t => {
     t.equal(attrs.on, '', 'true boolean serializes to the empty string')
 })
 
+// The key is page-wide state, so it is removed even when `fn` throws.
+function withInheritedKey<T> (value:unknown, fn:() => T):T {
+    const proto = Object.prototype as Record<string, unknown>
+    proto.ssrInherited = value
+    try {
+        return fn()
+    } finally {
+        delete proto.ssrInherited
+    }
+}
+
+function renderBoth () {
+    return {
+        host: PartsEl.render(partsProps, partsOpts),
+        attrs: Object.entries(
+            PartsEl.renderParts(partsProps, partsOpts).attrs
+        ),
+    }
+}
+
+test('render: an inherited null key changes nothing', t => {
+    const before = renderBoth()
+    const after = withInheritedKey(null, renderBoth)
+    t.equal('ssrInherited' in {}, false, 'the key is removed')
+    t.equal(after.host, before.host, 'same render output')
+    t.deepEqual(after.attrs, before.attrs, 'same render parts attributes')
+})
+
+test('render: an inherited key with a value changes nothing', t => {
+    const before = renderBoth()
+    const after = withInheritedKey(1, renderBoth)
+    t.equal('ssrInherited' in {}, false, 'the key is removed')
+    t.equal(after.host, before.host, 'same render output')
+    t.deepEqual(after.attrs, before.attrs, 'same render parts attributes')
+})
+
 test('renderParts: a class with no render link has no renderParts', t => {
     const Plain = define('ssr-parts-none')
         .withProps(p => ({ n: p.number() }))

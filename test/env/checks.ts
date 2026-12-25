@@ -96,6 +96,14 @@ check('a new bound value wins over a typed one', control, () => {
     return input.value === 'second' && !input.hasAttribute('value')
 })
 
+const chosen = document.querySelector('#chosen')!
+check('a bound checkbox and option are on', chosen, () => {
+    mount(chosen, html`<input type="checkbox" checked=${true} />
+        <select><option>a</option><option selected=${true}>b</option></select>`)
+    return chosen.querySelector('input')!.checked &&
+        chosen.querySelector('select')!.selectedIndex === 1
+})
+
 const mixedProp = document.querySelector('#mixed-prop')!
 check('a mixed-case prop is read from rendered output', mixedProp, () => {
     const Inner = define('env-inner')

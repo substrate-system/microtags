@@ -42,6 +42,7 @@ const FAULTS:[name:string, kind:RegExp, also?:RegExp][] = [
     ['fault-violation', / violations$/],
     ['fault-hang', / finishes$/],
     ['fault-expected-missing', / expected /],
+    ['fault-condition', / condition$/],
 ]
 
 for (const [name, kind, also] of FAULTS) {
@@ -57,6 +58,15 @@ for (const [name, kind, also] of FAULTS) {
 test('a page that does what its entry declares passes', t => {
     const { status, out } = run('expected')
     t.equal(status, 0, 'exit code' + out)
+})
+
+test('a page whose condition holds passes', t => {
+    const { status, out } = run('condition')
+    t.equal(status, 0, 'exit code' + out)
+    t.ok(/^ok \d+ - \/condition condition$/m.test(out),
+        'the condition is reported' + out)
+    t.ok(/^ok \d+ - \/condition nodes match /m.test(out),
+        'the nodes are compared' + out)
 })
 
 test('an unknown page name exits non-zero', t => {

@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { build } from 'esbuild'
-import { chromium, type Browser } from 'playwright'
+import { chromium, type Browser, type Page } from 'playwright'
 import { PAGES, FAULTS, type EnvPage } from './pages.js'
 import type { CaseResult, EnvWindow } from './cases.js'
 
@@ -70,10 +70,14 @@ function startServer (
             res.writeHead(404).end('not found')
             return
         }
+        const { fixture = DEFAULT_FIXTURE, prelude = '' } = page
         res.writeHead(200, {
             ...page.headers,
             'content-type': page.type,
-        }).end(fixtures.get(page.fixture ?? DEFAULT_FIXTURE)?.body)
+        }).end(fixtures.get(fixture)?.body.replace(
+            '<body>',
+            tag => tag + prelude
+        ))
     })
 
     return new Promise(resolve => {
@@ -93,6 +97,21 @@ function watchViolations () {
         lines.push(`violation: ${e.violatedDirective} ` +
             `blocked ${e.blockedURI} ${e.sample}`)
     })
+}
+
+/** Report whether an entry's `holds` is true. An error is a failure. */
+async function checkCondition (page:Page, path:string, holds:string) {
+    let got:string
+    try {
+        const value:unknown = await page.evaluate(holds)
+        got = value === true ? '' : `got ${String(value)}`
+    } catch (err) {
+        got = String(err)
+    }
+    report(!got, `${path} condition`, [
+        `want true: ${holds}`,
+        ...got.split('\n'),
+    ])
 }
 
 /**
@@ -154,6 +173,10 @@ async function runPage (
             ...errors,
         ])
         return []
+    }
+
+    if (entry.holds !== undefined) {
+        await checkCondition(page, path, entry.holds)
     }
 
     report(cases.length > 0, `${path} has cases`)

@@ -62,8 +62,12 @@ verify the round-trip in `test/ssr.ts`.
 
 `renderHost` skips extra (non-prop) attrs whose names fail `_attrName`
 (the HTML attribute name grammar), since they may come from data.
-Declared prop names are not checked. The server templater imports the
-support module at load; the browser templater calls its `register` in
+Declared prop names are not checked. `renderParts` walks own keys only
+when it serializes declared props: a `for...in` there would read an
+enumerable key on `Object.prototype` as a prop, and throw or write it on
+the host tag. The inherited key cases in `test/ssr.ts` and the
+`/inherited-keys` page of `npm run test:env` cover it.
+The server templater imports the support module at load; the browser templater calls its `register` in
 `_createHost`. `test/index.ts` and `test/ssr.ts` import the server
 templater, so a test that needs "nothing registered" must clear the
 symbol (browser) or run a fixture in its own process (SSR, see
@@ -96,7 +100,10 @@ throw should use `try`/`catch` and `t.ok`.
 
 Suites and fixtures get signals from `test/engine.ts`, never from
 `alien-signals`, and read and write them through `.value`, so that the
-same bodies can run on another signal engine. Keep effect callbacks
+same bodies can run on another signal engine. That module passes named
+imports to `signals()`: for a namespace import esbuild adds a helper that
+walks inherited keys and throws on a polluted page, `/inherited-keys`
+included, before microtags runs. Keep effect callbacks
 braced: alien-signals calls a truthy return value as a cleanup.
 
 ### Signal shape (`src/brand.ts`, `src/reactivity.ts`, ADR-013)
@@ -173,6 +180,13 @@ that run ends; alien-signals does not.
 alien-signals is in the bundle. A new module that calls
 `signals(alien)` and is imported by the suite needs the same swap.
 
+### Supported pages (ADR-019)
+
+ADR-019 and the README section "Named Elements and Inherited Keys" say
+which hostile pages are supported. Judge a report of that kind against
+them, and change both together. Run `npm run toc` after adding or
+renaming a README heading.
+
 ### HTML templater (`src/htm.ts`)
 
 `html`, `h`, and `raw` are exported from `microtags/htm`. The `html`
@@ -213,6 +227,12 @@ also compares the two (server markers removed with `stripMarkers`).
 Attribute holes are unwrapped from `_Escaped` (in `_val`) and escaped
 once; non-prop host attributes follow the browser's boolean rules.
 Add a case there when changing how either templater writes attributes.
+
+`build-cjs` ends with `scripts/own-keys.ts`, which rewrites esbuild's
+`__export` helper in `dist/**/*.cjs` to walk own keys (ADR-019). If an
+esbuild upgrade changes the helper, the build stops there: update the
+strings in that script. `test:bundles` loads each public CommonJS entry
+beside an inherited key.
 
 A new browser entry goes in `build-cjs` and `build-esm` in package.json,
 and `.size-limit.js` measures its `dist/*.js`.
@@ -269,10 +289,32 @@ that matches nothing fails it too. The runner also fails a page whose
 module scripts in XML documents. The components in `checks.ts` skip the
 build transform, so it imports `microtags/render-support` itself.
 
+For a page that is hostile from before the first script, set `prelude`
+and `holds`. `prelude` is markup the server puts directly after `<body>`,
+outside every case's root, so it is in no snapshot. Write it as
+well-formed XML (`<img name="x" />`), since the body is also served as
+XML. `holds` is a JavaScript expression evaluated once the page has
+finished; it must be exactly `true`, and an error counts as a failure.
+It is reported as `<path> condition`, so a page whose setup did not take
+effect fails. In chromium a named element shadows `document` members on
+an HTML page only, not on an XHTML one.
+
+An object used as a lookup table with `in` or by a computed key must
+have no prototype (`Object.create(null)`), or an inherited key reads as
+an entry.
+
+A key set on `Object.prototype`, by `init` or in `test/ssr.ts`, must not
+be a name microtags or a property descriptor reads from a plain object
+(`value`, `writable`, `get`, `set`, `key`, `reflect`, `inner`, `preact`,
+`ops`). Never set one in the browser suite, where it would reach every
+later test; in `test/ssr.ts` remove it in a `finally`.
+
 `npm run test:env-faults` checks the runner: each `fault-*` entry in
 `FAULTS` breaks one thing and must make the runner exit 1 for that
-reason, while `/expected` must pass. Run it after changing `run.ts`, and
-add a fault for each new way a page can fail.
+reason, while `/expected` and `/condition` must pass. The condition line
+is covered by `/fault-condition` (false) and `/condition` (true). Run it
+after changing `run.ts`, and add a fault for each new way a page can
+fail.
 
 Every browser suite, `npm test` included, needs the chromium build of
 the installed Playwright. There is no lockfile, so a fresh install can
@@ -729,7 +771,11 @@ four size entries (`microtags`, `generic`, both bundles). Brotli sizes
 of the bundles swing by tens of bytes when equivalent statements are
 reordered, and with the installed signals version (no lockfile), so
 measure the base commit in the same install and try equivalent orders
-before raising a limit.
+before raising a limit. To compare many forms quickly, build each in
+its own copy of `src/`, `scripts/` and the config files, without the
+`tsc` step, which does not affect sizes. That step also ends
+`build-esm` on a type error, which leaves the generic entries and
+bundles stale, so check the exit code before reading sizes.
 
 ### HTML strings to nodes (`src/parse.ts`, ADR-018)
 
@@ -743,6 +789,16 @@ support, and a module without `reactivity.js` needs no generic twin. Its
 policy is per package copy on purpose, so do not put it under a global
 symbol. `npm test` does not enforce Trusted Types: after changing
 `parse` or a caller, run `npm run build && npm run test:env`.
+
+In `src/parse.ts` and `src/htm.browser.ts`, never read a member of
+`document` by name: an `<img name="importNode">` on the page shadows it.
+Take the method from `Document.prototype` and call it on `document`. An
+accessor such as `implementation` is read from a `new Document()`, which
+holds no elements. Do not store `Document.prototype` at module level:
+Node, which has no `Document`, may load these modules. `npm test` cannot
+catch a lapse; the `/named-elements` page of `npm run test:env` does. If
+the code uses another member, add its name to `MEMBERS` in
+`test/env/pages.ts`.
 
 ### Host teardown (`src/factory.ts`)
 
