@@ -25,7 +25,12 @@ const MARKERS:[string, string, string][] = [
     ],
 ]
 
-const json = execSync('size-limit --json', { encoding: 'utf8' })
+// By path, not by name: `node_modules/.bin` is on PATH only under
+// `npm run`, so a bare name fails when this is run by hand.
+const json = execSync(
+    './node_modules/.bin/size-limit --json',
+    { encoding: 'utf8' }
+)
 const results:Array<{ name:string; size:number }> = JSON.parse(json)
 
 let readme = readFileSync('README.md', 'utf8')
