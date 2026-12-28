@@ -6,6 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## Unreleased
+
+### Added
+
+- `withEvents` declares a component's events in the builder chain. Each
+  is named `<tag name>:<key>`, and the names are on an `events` object on
+  the class, on every host and on the setup context. See
+  [ADR-020](docs/adr/ADR-020-declared-events.md).
+- The `EventName<Detail>` type: a declared event's name, branded with
+  the type of its `detail`.
+- Every host has `on` and `off`, which add and remove a listener for one
+  of its declared events. The types refuse a plain string and a name whose
+  `detail` type the host does not declare. The handler's event has the
+  declared `detail`, with `null` in place of a declared `undefined`, and
+  the host as `currentTarget` and `target`.
+- The `EventOf<typeof El, 'change'>` type: the event a handler gets, for
+  handlers declared out of line. The `HostListeners` type describes `on`
+  and `off`, and the `HostOn` and `HostOff` types describe one each.
+- `ctx.on` takes a declared name and types the handler's event with its
+  `detail`.
+- `microtags/wildcard`, an opt-in entry. With it imported,
+  `host.on('*', (type, event) => {})` hears every event that host emits
+  by name with `ctx.emit`, and `host.off('*', handler)` removes the
+  handler. Without the import, `on('*')` throws.
+- `microtags/bundle` and `microtags/bundle/preact` have wildcard support
+  built in, so a page that loads one needs no extra import for
+  `host.on('*', handler)`.
+
+### Changed
+
+- A declared prop named `on`, `off` or `events` no longer compiles. Those
+  names are taken on every host.
+- `ctx.host` has a narrower type than `HTMLElement`: it also has the
+  declared props, `on`, `off` and `events`. It does not have the members
+  of the Host API that `setup` returns.
+- Events emitted by name with `ctx.emit` are cancelable by default, so it
+  returns `false` when a listener calls `preventDefault()`. Pass
+  `{ cancelable: false }` as the third argument for the old behavior.
+- `ctx.emit` checks the `detail` of a declared event's name against its
+  declared type, and a union of names takes a `detail` that fits each of
+  them. Any other string still takes any `detail`.
+- `ctx.emit('*')` throws. That name is taken by wildcard listeners.
+- In the browser templater, a function-valued `on<key>` prop on a host
+  whose component declared `key` with `withEvents` listens for the
+  declared event, `<tag name>:<key>`. The match is case-sensitive. Other
+  `on*` props are unchanged.
+
 ## v0.2.0
 
 **Breaking release.** See

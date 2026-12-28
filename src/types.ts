@@ -1,4 +1,5 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { MicrotagHost } from './builders.js'
 
 /**
  * A writable signal, read and written through `.value`. Preact signals
@@ -126,11 +127,110 @@ export type BindOptions = { prop?:string; event?:string }
 
 /**
  * A type-only helper that narrows `CustomEvent` to a specific `target`
- * and `detail`. Combine with `HTMLElementEventMap` augmentation for
- * app-wide type-safe events that flow through `ctx.emit` and `ctx.on`.
+ * and `detail`. For an event declared with `withEvents`, use `EventOf`,
+ * which reads both from the component class.
  */
 export type TypedEvent<T extends EventTarget, D = unknown> =
     CustomEvent<D> & { target:T }
+
+/**
+ * The name of an event declared with `withEvents`: a string branded
+ * with the type of the event's `detail`. The brand is type-only; no
+ * such property exists at runtime.
+ */
+export type EventName<Detail> = string & { readonly _detail:Detail }
+
+/** A string that is not a declared event's name. Literals fit it. */
+type PlainName = string & { readonly _detail?:never }
+
+/**
+ * What `ctx.emit` takes after the name. A declared name checks its
+ * detail: required when a detail type was given, else only an
+ * `undefined` placeholder. Any other string takes any detail.
+ *
+ * A union of names is checked as a whole, not name by name: it takes
+ * only a detail that fits every declared name in it. When there is no
+ * such detail, no call compiles until the name is narrowed. Plain
+ * strings in the union add no rule of their own.
+ */
+type EmitArgs<Name extends string, Plain> =
+    [Extract<Name, EventName<unknown>>] extends [never] ?
+        [detail?:Plain, options?:EmitOptions] :
+        DeclaredArgs<Meet<Extract<Name, EventName<unknown>>>>
+
+/** The one detail that fits every declared name in the union `Name`. */
+type Meet<Name> = (
+    Name extends EventName<infer Detail> ? (detail:Detail) => void : never
+) extends (detail:infer All) => void ? All : never
+
+type DeclaredArgs<Detail> =
+    // `any` is a detail type, but would match `null` below
+    unknown extends Detail ? [detail:Detail, options?:EmitOptions] :
+        // No detail fits every name. This comes before the `null` test,
+        // which `never` passes: the detail would become optional.
+        [Detail] extends [never] ? [detail:never, options?:EmitOptions] :
+            [Detail] extends [null] ?
+                [detail?:undefined, options?:EmitOptions] :
+                [detail:Detail, options?:EmitOptions]
+
+type EmitOptions = Omit<CustomEventInit, 'detail'>
+
+/**
+ * The detail a listener reads for a declared `Detail`: the DOM turns an
+ * `undefined` detail into `null`. `unknown` and `any` stay as they are.
+ */
+type Heard<Detail> =
+    undefined extends Detail ? Exclude<Detail, undefined> | null : Detail
+
+/**
+ * The event `on` and `off` give a handler. `currentTarget` is the host
+ * listened on, while the handler runs; the DOM sets it to `null`
+ * afterwards. `target` is the element that emitted the event, which can
+ * be another one. `detail` is `null` where `Detail` has `undefined`.
+ *
+ * `Host & EventTarget` is there because `Host` may be a `this` type, not
+ * known to be an EventTarget.
+ */
+export type HostEvent<Host, Detail> =
+    TypedEvent<Host & EventTarget, Heard<Detail>> &
+    { currentTarget:Host & EventTarget }
+
+/**
+ * The event a host's `on` hands to a handler for one declared event,
+ * for a handler declared out of line:
+ *
+ * ```ts
+ * const onChange = (ev:EventOf<typeof Tabs, 'change'>) => {}
+ * tabs.on(Tabs.events.change, onChange)
+ * ```
+ *
+ * `ev.currentTarget` is the host, while the handler runs. `ev.detail`
+ * has the declared type, with `null` in place of `undefined`.
+ */
+export type EventOf<
+    El extends {
+        new ():object
+        readonly events:Readonly<Record<string, EventName<unknown>>>
+    },
+    Key extends keyof El['events'],
+> = HostEvent<
+    InstanceType<El>,
+    El['events'][Key] extends EventName<infer Detail> ? Detail : never
+>
+
+/**
+ * The type of `ctx.host`. The default `Props` has an index signature,
+ * which would make every property of the host legal, so it counts as no
+ * declared props.
+ */
+type ContextHost<
+    Props extends Record<string, PropDef>,
+    Events extends Record<string, EventName<unknown>>,
+> = MicrotagHost<
+    string extends keyof Props ? Record<never, never> : Props,
+    Record<never, never>,
+    Events
+>
 
 /**
  * The setup context (ctx) passed to every component's setup() callback.
@@ -144,9 +244,15 @@ export interface SetupContext<
         Element | Element[] | null
     >,
     Contexts extends Record<string, unknown> = Record<string, unknown>,
+    Events extends Record<string, EventName<unknown>> = Record<never, never>,
 > {
-    /** The host custom element. */
-    host:HTMLElement
+    /**
+     * The host custom element, typed with the declared props, `on`,
+     * `off` and `events`. The object `setup` returns is not on this
+     * type: that type is inferred from `setup`, so it cannot be used in
+     * the type of its argument.
+     */
+    host:ContextHost<Props, Events>
 
     /** A signal for each declared prop. */
     props:PropsSignals<Props>
@@ -158,6 +264,12 @@ export interface SetupContext<
     contexts:Contexts
 
     /**
+     * The declared event names, the same object as the class's
+     * `events` static: `ctx.events.change` is `'<tag name>:change'`.
+     */
+    events:Readonly<Events>
+
+    /**
      * Read a signal's current value without creating a subscription,
      * even when called inside a ctx.effect.
      */
@@ -165,6 +277,8 @@ export interface SetupContext<
 
     /**
      * Add a DOM event listener that is auto-removed on disconnect.
+     * With a name declared by `withEvents`, such as
+     * `Child.events.change`, the handler's event has its `detail` type.
      *
      * @param target The element (or other target) to listen on.
      * @param type The event name.
@@ -177,6 +291,12 @@ export interface SetupContext<
         handler:(event:HTMLElementEventMap[K]) => void,
         options?:boolean | AddEventListenerOptions
     ):void
+    on<Detail>(
+        target:EventTarget,
+        type:EventName<Detail>,
+        handler:(event:CustomEvent<Heard<Detail>>) => void,
+        options?:boolean | AddEventListenerOptions
+    ):void
     on(
         target:EventTarget,
         type:string,
@@ -186,16 +306,21 @@ export interface SetupContext<
 
     /**
      * Dispatch an event from the host. Pass a pre-built `Event` to
-     * dispatch it as-is, or a name (plus optional `detail` and
+     * dispatch it as-is, or a name (plus `detail` and
      * `CustomEventInit` options) to construct and dispatch a
-     * bubbling `CustomEvent`. Returns `dispatchEvent`'s result:
-     * `false` when a cancelable event had `preventDefault()` called.
+     * `CustomEvent` that bubbles and is cancelable unless `options`
+     * say otherwise. The detail of a name from an `events` object is
+     * checked against its declared type. Returns `dispatchEvent`'s
+     * result: `false` when a cancelable event had `preventDefault()`
+     * called.
      */
     emit(event:Event):boolean
-    emit<D>(
-        name:string,
-        detail?:D,
-        options?:Omit<CustomEventInit<D>, 'detail'>
+    // One signature, so that a declared name with a wrong detail cannot
+    // fall through to a plain-string overload. `Name` defaults to
+    // `PlainName` for a call that writes out `D` alone.
+    emit<D, Name extends string = PlainName>(
+        name:Name,
+        ...args:EmitArgs<Name, D>
     ):boolean
 
     /**

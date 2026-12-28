@@ -56,8 +56,17 @@ export interface FactoryConfig<Props extends FactoryProps = FactoryProps> {
     reflect?:string[]
     /** Props read from an attribute, then removed from the host. */
     inner?:string[]
+    /** Declared event names keyed by event key. */
+    events?:Readonly<Record<string, string>>
     /** Setup callback receiving the component context. */
-    setup:(ctx:SetupContext<Props, any, any>) => object|void
+    setup:(ctx:SetupContext<Props, any, any, any>) => object|void
+}
+
+/** What core uses of the emitter `microtags/wildcard` registers. */
+interface Emitter {
+    on:(type:string, handler:unknown) => void
+    off:(type:string, handler:unknown) => void
+    emit:(type:string, event:Event) => void
 }
 
 const refSel = (key:string, def:RefDef) =>
@@ -84,7 +93,7 @@ function collectRefs (
     for (const [key, def] of Object.entries(defs)) {
         const sel = refSel(key, def)
         if (def._microtag === 'ref:all') {
-            result[key] = Array.from(host.querySelectorAll(sel))
+            result[key] = [...host.querySelectorAll(sel)]
         } else {
             const el = host.querySelector(sel)
             if (!el) {
@@ -94,7 +103,7 @@ function collectRefs (
             }
         }
     }
-    if (missing.length > 0) {
+    if (missing.length) {
         throw new Error(
             `${host.tagName}: missing refs: ${missing.join(', ')}`
         )
@@ -119,6 +128,7 @@ export function factory<Props extends FactoryProps = FactoryProps> (
         formAssociated: isFormAssociated,
         reflect = [],
         inner = [],
+        events,
     } = config
 
     class MicrotagElement extends HTMLElementBase {
@@ -130,9 +140,12 @@ export function factory<Props extends FactoryProps = FactoryProps> (
         _cleanups:(() => void)[] = []
         // Connected and set up, not yet torn down.
         _live = false
-        _internals:ElementInternals|undefined
-        _fh:FormLifecycleHandlers|undefined
-        _fp:[unknown, string]|undefined
+        // `declare` emits no field; each reads as undefined until set.
+        declare _internals:ElementInternals|undefined
+        declare _fh:FormLifecycleHandlers|undefined
+        declare _fp:[unknown, string]|undefined
+        // Wildcard handlers, from the first `on('*')`; teardown keeps them
+        declare _w:Emitter|undefined
 
         constructor () {
             super()
@@ -203,16 +216,10 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             // a subscription to the provider's alien-signals signal.
             const contexts = new Proxy({} as Record<string, unknown>, {
                 get: (_target, key) => {
-                    if (typeof key !== 'string') return undefined
-                    const token = ctxDefs[key]
-                    if (!token) return undefined
-                    const sig = resolveContextSignal(this, token)
-                    return sig?.value
+                    const token = ctxDefs[key as string]
+                    return token && resolveContextSignal(this, token)?.value
                 },
-                has: (_target, key) => {
-                    if (typeof key !== 'string') return false
-                    return key in ctxDefs
-                },
+                has: (_target, key) => key in ctxDefs,
             })
 
             let setupRan = false
@@ -228,7 +235,6 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                 }
                 setupRan = true
                 for (const cancel of cancelCallbacks) cancel()
-                cancelCallbacks.length = 0
 
                 // A host with a kept render link is filled from its
                 // current props before refs resolve: when empty
@@ -259,7 +265,7 @@ export function factory<Props extends FactoryProps = FactoryProps> (
 
                 const refs = collectRefs(this, refDefs)
                 const ctx = makeSetupContext(
-                    this, props, refs, contexts, cleanups,
+                    this, props, refs, contexts, cleanups, events,
                     this._internals
                 )
                 const api = setup(ctx)
@@ -274,18 +280,13 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                 }
             }
 
-            // Deferred variant: skip if element was disconnected before
-            // the context became available.
-            const tryRunSetupIfConnected = ():void => {
-                if (!this.isConnected) return
-                tryRunSetup()
-            }
-
             // Register pending listeners for any missing contexts.
             for (const token of Object.values(ctxDefs)) {
                 if (!resolveContextSignal(this, token)) {
                     const cancel = onContextAvailable(
-                        token.id, tryRunSetupIfConnected
+                        token.id,
+                        // The host may have left before the provider came
+                        () => { if (this.isConnected) tryRunSetup() }
                     )
                     cancelCallbacks.push(cancel)
                     // Also cancel on disconnect so we don't leak.
@@ -302,20 +303,54 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             next:string|null
         ) {
             const coercer = propDefs[name]
-            if (
-                coercer !== undefined &&
-                this._props[name] !== undefined
-            ) {
-                if (next === null && inner.includes(name)) return
-                if (!this._bound[name]()) {
-                    this._props[name].value = coercer(next)
-                }
-                if (inner.includes(name)) this.removeAttribute(name)
+            const isInner = inner.includes(name)
+            if (!coercer || (next === null && isInner)) return
+            if (!this._bound[name]()) {
+                this._props[name].value = coercer(next)
             }
+            if (isInner) this.removeAttribute(name)
         }
 
         // A DOM move (`moveBefore`) keeps the host set up
         connectedMoveCallback () {}
+
+        // The caller owns these listeners, so teardown leaves them.
+        // Only the types refuse an undeclared name. A wildcard handler
+        // is no DOM listener: `ctx.emit` calls it.
+        on (
+            name:string,
+            handler:EventListenerOrEventListenerObject,
+            options?:boolean|AddEventListenerOptions
+        ) {
+            if (name === '*') {
+                if (!this._w) {
+                    const make = (globalThis as any)[
+                        Symbol.for('microtags.wildcard')
+                    ]
+                    if (!make) {
+                        throw new Error(
+                            'microtags: "*" needs "microtags/wildcard"'
+                        )
+                    }
+                    this._w = make() as Emitter
+                }
+                this._w.on(name, handler)
+            } else {
+                this.addEventListener(name, handler, options)
+            }
+        }
+
+        off (
+            name:string,
+            handler:EventListenerOrEventListenerObject,
+            options?:boolean|EventListenerOptions
+        ) {
+            if (name === '*') {
+                this._w?.off(name, handler)
+            } else {
+                this.removeEventListener(name, handler, options)
+            }
+        }
 
         // Teardown waits a microtask, so a host removed and re-inserted
         // in the same tick (`insertBefore` without `moveBefore`) keeps
@@ -361,6 +396,11 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             }
         }
     }
+
+    // The one object is on the class and on every host. Set before the
+    // accessors, so a prop of this name wins.
+    ;(MicrotagElement as any).events =
+        (MicrotagElement.prototype as any).events = events
 
     // One accessor per prop. A signal is bound; anything else, functions
     // included, unbinds and writes the prop.

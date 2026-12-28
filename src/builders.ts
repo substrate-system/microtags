@@ -14,6 +14,8 @@ import type {
     RefsMap,
     ContextToken,
     ContextsMap,
+    EventName,
+    HostEvent,
 } from './types.js'
 import {
     coerceNumber,
@@ -22,19 +24,19 @@ import {
     coerceJson,
 } from './util.js'
 import { factory } from './factory.js'
+
 // The serializer kind is decided here, by coercer identity, so the
 // server render support module never compares coercers from another
 // copy of the package.
 /** How a prop's value is serialized to a host attribute on the server. */
-export type PropKind =
-    'prop-only' | 'schema' | 'boolean' | 'json' | 'coercer'
+export type PropKind = 'prop-only'|'schema'|'boolean'|'json'|'coercer'
 
 /** Recorded metadata for one declared prop. */
 export interface PropMeta {
     /** How the server serializes the prop's value. */
-    kind:PropKind
+    kind:PropKind;
     /** Converts the prop's attribute string to its value. */
-    coercer:Coercer<unknown>
+    coercer:Coercer<unknown>;
 }
 
 /**
@@ -43,16 +45,19 @@ export interface PropMeta {
  * contract between package copies; changing it needs a new symbol key.
  */
 export interface RenderRecord {
-    t:string
-    m:Record<string, PropMeta>
-    r:Record<string, string>
-    f:RenderFn<any, any>
+    t:string;
+    m:Record<string, PropMeta>;
+    r:Record<string, string>;
+    f:RenderFn<any, any>;
 }
 
 /** Names of the attribute-backed props, the ones a list may name. */
 type AttrProps<P> = {
-    [K in keyof P & string]:P[K] extends PropertyOnlyProp<any> ? never : K
+    [K in keyof P & string]:P[K] extends PropertyOnlyProp<any> ? never : K;
 }[keyof P & string]
+
+/** Names every host already uses, refused as declared props. */
+type ReservedProps = { on?:never; off?:never; events?:never }
 
 /** The DSL object passed to the withProps callback. */
 export type PropDSL = {
@@ -176,6 +181,18 @@ export type ContextDSL = Record<never, never>
 const contextDSL:ContextDSL = {}
 
 /**
+ * DSL function passed to the withEvents callback. `e<Detail>()` declares
+ * an event whose `detail` has that type; `e()` declares one with no
+ * detail, which is `null` on the event. It exists for its type: only
+ * the keys of the returned record are read. Two signatures, because one
+ * with a default would infer `Detail` from the callback's return type.
+ */
+export type EventsDSL = {
+    ():EventName<null>
+    <Detail>():EventName<Detail>
+}
+
+/**
  * Maps each declared ref key to its own name as a string literal. Exposed
  * as the static `refs` on a registered element so server-rendered templates
  * can fill in `data-ref` values without hardcoding the names, e.g.
@@ -274,30 +291,126 @@ export type StaticRenderPartsFn<
     options?:{ children?:string; attrs?:Record<string, string> }
 ) => RenderParts
 
+/** The type of an `events` object: each key's declared name. */
+type EventsMap = Record<string, EventName<unknown>>
+
+/** A handler for `on` and `off`: a function or a listener object. */
+type HostHandler<Host, Detail> =
+    | ((event:HostEvent<Host, Detail>) => void)
+    | { handleEvent(event:HostEvent<Host, Detail>):void }
+
+/** A handler for `on('*')`, called with the event's name and the event. */
+type WildcardHandler = (type:string, event:CustomEvent) => void
+
+/**
+ * The built-in `on` of a host. An interface, for its `this`: in an
+ * intersection that is the whole host, so a handler's target has the
+ * props and the Host API. Naming the generic host type here instead
+ * makes builder chains fail with TS2590 (union too complex).
+ */
+export interface HostOn<Events extends EventsMap> {
+    /**
+     * Listen for a declared event. The listener is the caller's: it
+     * stays when the host disconnects, until `off` removes it.
+     *
+     * @param name A name from the `events` object.
+     * @param handler Receives the event.
+     * @param options Passed to `addEventListener`.
+     */
+    on<Name extends Events[keyof Events]>(
+        name:Name,
+        handler:HostHandler<this, Name['_detail']>,
+        options?:boolean | AddEventListenerOptions
+    ):void
+    /**
+     * Hear every event this host's component emits by name through
+     * `ctx.emit`, declared or not. Not native events, an `Event` object
+     * the component emits, or events from descendants.
+     *
+     * Throws unless `microtags/wildcard` has been imported.
+     *
+     * @param name `'*'`.
+     * @param handler Receives the event name and the event, after the
+     * DOM listeners have run.
+     */
+    on(name:'*', handler:WildcardHandler):void
+}
+
+/** The built-in `off` of a host. An interface for the reason `HostOn` is. */
+export interface HostOff<Events extends EventsMap> {
+    /**
+     * Remove a listener added with `on`.
+     *
+     * @param name The name given to `on`.
+     * @param handler The same function or object given to `on`.
+     * @param options Passed to `removeEventListener`; `capture` must
+     * match the one given to `on`.
+     */
+    off<Name extends Events[keyof Events]>(
+        name:Name,
+        handler:HostHandler<this, Name['_detail']>,
+        options?:boolean | EventListenerOptions
+    ):void
+    /**
+     * Remove a wildcard handler.
+     *
+     * @param name `'*'`.
+     * @param handler The same function given to `on`.
+     */
+    off(name:'*', handler:WildcardHandler):void
+}
+
+/**
+ * The listening methods every host has, `on` and `off`. They are two
+ * interfaces so that a Host API can shadow one and leave the other's
+ * `this` the whole host.
+ */
+export interface HostListeners<Events extends EventsMap>
+    extends HostOn<Events>, HostOff<Events> {}
+
+type HostBase<
+    Props extends Record<string, PropDef>,
+    Events extends Record<string, EventName<unknown>>,
+> = HTMLElement & RenderProps<Props> & {
+    /** The declared event names, the same object as the class's `events`. */
+    readonly events:Readonly<Events>
+}
+
 /**
  * A host element: an `HTMLElement` with a property accessor for each
- * declared prop, typed as the prop's value. A signal bound with
- * `bindProp` makes the prop read through to it.
+ * declared prop, typed as the prop's value, the declared event names on
+ * `events`, and `on` and `off` to listen for those events. A signal
+ * bound with `bindProp` makes the prop read through to it. A Host API
+ * member replaces the built-in member of the same name, `on` and `off`
+ * included; the other of the two keeps its type.
  */
 export type MicrotagHost<
     Props extends Record<string, PropDef> = Record<never, never>,
     Api extends object = Record<never, never>,
+    Events extends Record<string, EventName<unknown>> = Record<never, never>,
 > = keyof Api extends never ?
-    HTMLElement & RenderProps<Props> :
-    Omit<HTMLElement & RenderProps<Props>, keyof Api> & Api
+    HostBase<Props, Events> & HostListeners<Events> :
+    Omit<HostBase<Props, Events>, keyof Api> & Api & (
+        // Not `Omit` on the listeners: it would fix their `this`
+        keyof Api & keyof HostListeners<Events> extends never ?
+            HostListeners<Events> :
+            ('on' extends keyof Api ? unknown : HostOn<Events>) &
+            ('off' extends keyof Api ? unknown : HostOff<Events>)
+    )
 
 /**
  * A registered custom element class that also exposes, as static members,
- * the tag name it was registered under (`TAG`) and the names of its
- * declared refs (`refs`).
+ * the tag name it was registered under (`TAG`), the names of its
+ * declared refs (`refs`) and those of its declared events (`events`).
  */
 export type MicrotagElementClass<
     Props extends Record<string, PropDef> = Record<never, never>,
     RefDefs extends Record<string, RefDef> = Record<never, never>,
     Api extends object = Record<never, never>,
+    Events extends Record<string, EventName<unknown>> = Record<never, never>,
 > = {
-    new ():MicrotagHost<Props, Api>
-    readonly prototype:MicrotagHost<Props, Api>
+    new ():MicrotagHost<Props, Api, Events>
+    readonly prototype:MicrotagHost<Props, Api, Events>
     /** The custom element tag name, e.g. 'my-counter'. */
     readonly TAG:string
     /**
@@ -306,6 +419,11 @@ export type MicrotagElementClass<
      * string: `MyCounter.refs.dec`.
      */
     readonly refs:RefNames<RefDefs>
+    /**
+     * The declared event names, each key mapping to `<tag name>:<key>`:
+     * `Tabs.events.change` is `'x-tabs:change'`.
+     */
+    readonly events:Readonly<Events>
     /**
      * Render the full host tag to an HTML string. Present only when
      * the builder chain called `.render()` and the build transform did
@@ -341,6 +459,7 @@ interface BuilderConfig {
     propMetas:Record<string, PropMeta>
     refDefs:Record<string, RefDef>
     ctxDefs:Record<string, ContextToken<unknown>>
+    events:object
     renderFn?:RenderFn<any, any>
     formAssociated?:boolean
     reflect?:string[]
@@ -361,6 +480,7 @@ export class ComponentBuilder<
         Record<never, never>
     ),
     FormAssoc extends boolean = false,
+    Events extends Record<string, EventName<unknown>> = Record<never, never>,
 > {
     private readonly _c:BuilderConfig
 
@@ -374,6 +494,7 @@ export class ComponentBuilder<
                 propMetas: {},
                 refDefs: {},
                 ctxDefs: {},
+                events: {},
             } :
             cfg
     }
@@ -401,19 +522,22 @@ export class ComponentBuilder<
      * attribute. A bare coercer function `(raw:string|null) => T` is
      * also accepted as a definition.
      *
+     * `on`, `off` and `events` are taken on every host, so a prop with
+     * one of those names is a type error.
+     *
      * Call it before `.render()`: it drops a render function set
      * earlier in the chain.
      *
      * @param fn Receives the prop DSL and returns the prop definitions.
      */
     withProps<
-        P extends Record<string, PropDef>,
+        P extends Record<string, PropDef> & ReservedProps,
         R extends AttrProps<P> = never,
         I extends Exclude<AttrProps<P>, R> = never,
     > (
         fn:(p:PropDSL) => P,
         options?:{ reflect?:R[], inner?:I[] }
-    ):ComponentBuilder<P, RefDefs, CtxDefs> {
+    ):ComponentBuilder<P, RefDefs, CtxDefs, FormAssoc, Events> {
         const defs = fn(propDSL)
         const coercers:Record<string, Coercer<unknown>> = {}
         const observed:string[] = []
@@ -447,7 +571,7 @@ export class ComponentBuilder<
             }
         }
 
-        return new ComponentBuilder<P, RefDefs, CtxDefs, FormAssoc>({
+        return new ComponentBuilder<P, RefDefs, CtxDefs, FormAssoc, Events>({
             ...this._c,
             coercers,
             observed,
@@ -475,9 +599,9 @@ export class ComponentBuilder<
      */
     withRefs<R extends Record<string, RefDef>> (
         fn:(r:RefsDSL) => R
-    ):ComponentBuilder<Props, R, CtxDefs, FormAssoc> {
+    ):ComponentBuilder<Props, R, CtxDefs, FormAssoc, Events> {
         const defs = fn(refsDSL)
-        return new ComponentBuilder<Props, R, CtxDefs, FormAssoc>({
+        return new ComponentBuilder<Props, R, CtxDefs, FormAssoc, Events>({
             ...this._c,
             refDefs: defs,
         })
@@ -498,11 +622,43 @@ export class ComponentBuilder<
      */
     withContexts<C extends Record<string, ContextToken<unknown>>> (
         fn:(c:ContextDSL) => C
-    ):ComponentBuilder<Props, RefDefs, C, FormAssoc> {
+    ):ComponentBuilder<Props, RefDefs, C, FormAssoc, Events> {
         const defs = fn(contextDSL)
-        return new ComponentBuilder<Props, RefDefs, C, FormAssoc>({
+        return new ComponentBuilder<Props, RefDefs, C, FormAssoc, Events>({
             ...this._c,
             ctxDefs: defs,
+        })
+    }
+
+    /**
+     * Declare the events this component emits. The callback receives
+     * the events DSL and returns a record of declarations, typed with
+     * each event's `detail`:
+     *
+     * ```ts
+     * .withEvents(e => ({ change: e<{ index:number }>(), close: e() }))
+     * ```
+     *
+     * Each event is named `<tag name>:<key>`, with the key as written.
+     * Read the names from `events`, on the class, on a host and on
+     * `ctx`. A second call replaces the first.
+     *
+     * In the browser templater, `on<key>` on a host listens for the
+     * declared event. A key that is also a native event name, such as
+     * `click` or `change`, takes that prop away from the native event
+     * on this component's hosts. Use `addEventListener` there to hear
+     * the native event.
+     *
+     * @param fn Receives the events DSL and returns the declarations.
+     */
+    withEvents<E extends Record<string, EventName<unknown>>> (
+        fn:(e:EventsDSL) => E
+    ):ComponentBuilder<Props, RefDefs, CtxDefs, FormAssoc, E> {
+        return new ComponentBuilder<
+            Props, RefDefs, CtxDefs, FormAssoc, E
+        >({
+            ...this._c,
+            events: fn((() => {}) as unknown as EventsDSL),
         })
     }
 
@@ -515,10 +671,10 @@ export class ComponentBuilder<
      * and `form(handlers)` for the form lifecycle callbacks.
      */
     formAssociated ():ComponentBuilder<
-        Props, RefDefs, CtxDefs, true
+        Props, RefDefs, CtxDefs, true, Events
     > {
         return new ComponentBuilder<
-            Props, RefDefs, CtxDefs, true
+            Props, RefDefs, CtxDefs, true, Events
         >({
             ...this._c,
             formAssociated: true,
@@ -540,8 +696,10 @@ export class ComponentBuilder<
     render (
         fn:RenderFn<Props, RefDefs>,
         _options?:RenderOptions
-    ):ComponentBuilder<Props, RefDefs, CtxDefs, FormAssoc> {
-        return new ComponentBuilder<Props, RefDefs, CtxDefs, FormAssoc>({
+    ):ComponentBuilder<Props, RefDefs, CtxDefs, FormAssoc, Events> {
+        return new ComponentBuilder<
+            Props, RefDefs, CtxDefs, FormAssoc, Events
+        >({
             ...this._c,
             renderFn: fn,
         })
@@ -557,22 +715,28 @@ export class ComponentBuilder<
      * through `ctx` are torn down when the host disconnects.
      *
      * @param fn The setup function. Receives the setup context.
-     * @returns The element class, with `TAG`, `refs`, `props` and,
-     * when there is a render function, `render` and `renderParts`
-     * statics.
+     * @returns The element class, with `TAG`, `refs`, `events`,
+     * `props` and, when there is a render function, `render` and
+     * `renderParts` statics.
      */
     setup<Api extends object = Record<never, never>> (
         fn:(ctx:SetupContext<
             Props,
             RefsMap<RefDefs>,
-            ContextsMap<CtxDefs>
+            ContextsMap<CtxDefs>,
+            Events
         > & (
             FormAssoc extends true ?
                 FormAssociatedContext :
                 unknown
         )) => Api|void
-    ):MicrotagElementClass<Props, RefDefs, Api> {
+    ):MicrotagElementClass<Props, RefDefs, Api, Events> {
         const c = this._c
+        const events:Record<string, string> = {}
+        for (const key of Object.keys(c.events)) {
+            events[key] = c.tag + ':' + key
+        }
+        Object.freeze(events)
         const El = factory({
             props: c.coercers,
             observedAttrNames: c.observed,
@@ -581,27 +745,21 @@ export class ComponentBuilder<
             formAssociated: c.formAssociated,
             reflect: c.reflect,
             inner: c.inner,
+            events,
             setup: fn as any,
         })
-        Object.defineProperty(El, 'TAG', {
-            value: c.tag,
-            enumerable: true,
-        })
-
         const refNames:Record<string, string> = {}
         for (const key of Object.keys(c.refDefs)) {
             refNames[key] = key
         }
-        Object.defineProperty(El, 'refs', {
-            value: Object.freeze(refNames),
-            enumerable: true,
+        Object.defineProperties(El, {
+            TAG: { value: c.tag, enumerable: true },
+            refs: { value: Object.freeze(refNames), enumerable: true },
+            props: {
+                value: Object.freeze([...c.propNames]),
+                enumerable: true,
+            },
         })
-
-        Object.defineProperty(El, 'props', {
-            value: Object.freeze([...c.propNames]),
-            enumerable: true,
-        })
-
         if (c.renderFn) {
             const rec:RenderRecord = {
                 t: c.tag,
@@ -637,14 +795,16 @@ export class ComponentBuilder<
         ) {
             customElements.define(c.tag, El)
         }
-        return El as unknown as MicrotagElementClass<Props, RefDefs, Api>
+        return El as unknown as MicrotagElementClass<
+            Props, RefDefs, Api, Events
+        >
     }
 }
 
 /**
  * Start defining a custom element. Chain `withProps`, `withRefs`,
- * `withContexts`, `formAssociated` and `render` as needed, then call
- * `setup` to register it.
+ * `withContexts`, `withEvents`, `formAssociated` and `render` as
+ * needed, then call `setup` to register it.
  *
  * ```ts
  * export const Counter = define('my-counter')
@@ -659,12 +819,7 @@ export function define (tagName:string):ComponentBuilder {
 }
 
 function isPropOnly (def:unknown):def is PropertyOnlyProp<unknown> {
-    return (
-        typeof def === 'object' &&
-        def !== null &&
-        '_microtag' in def &&
-        (def as { _microtag: unknown })._microtag === 'prop'
-    )
+    return (def as { _microtag?:unknown }|null)?._microtag === 'prop'
 }
 
 function isStandardSchema (def:unknown):def is StandardSchemaV1 {
@@ -683,9 +838,8 @@ function normalizePropDef (
         return (_raw:string | null) => def.initial
     }
     if (isStandardSchema(def)) {
-        const schema = def as StandardSchemaV1
         return (raw:string | null):unknown => {
-            const result = schema['~standard'].validate(raw)
+            const result = def['~standard'].validate(raw)
             if (result instanceof Promise) {
                 throw new TypeError(
                     `withProps: async schemas are not supported (prop "${name}")`

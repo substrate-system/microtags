@@ -1,8 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "listFiles": false,
-    "customConditions": ["browser"]
+    "listFiles": false
   },
   "exclude": ["example/ssr.ts", "example-hydration/server"]
 }

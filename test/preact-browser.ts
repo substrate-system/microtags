@@ -27,16 +27,17 @@ const PEl = define('preact-browser-el')
         out: r.one<HTMLOutputElement>(),
         bump: r.one<HTMLButtonElement>(),
     }))
+    .withEvents(e => ({ bump: e() }))
     .render(({ props }) => inner(props.count, props.label))
     .setup(ctx => {
         const { out, bump } = ctx.refs
         ctx.effect(() => { out.textContent = String(ctx.props.count.value) })
         ctx.on(bump, 'click', () => {
-            ctx.emit('preact-browser-el:bump')
+            ctx.emit(ctx.events.bump)
         })
     })
 
-const PC = toPreact(PEl, { events: { onBump: 'preact-browser-el:bump' } })
+const PC = toPreact(PEl, { events: { onBump: PEl.events.bump } })
 
 function container ():HTMLElement {
     const div = document.createElement('div')

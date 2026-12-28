@@ -128,6 +128,19 @@ test('render: static render returns host tag wrapping inner content', t => {
     )
 })
 
+test('withEvents: the events static holds the declared names', t => {
+    const El = define('ssr-events')
+        .withEvents(e => ({
+            change: e<{ index:number }>(),
+            close: e(),
+        }))
+        .setup(() => {})
+
+    t.equal(El.events.change, 'ssr-events:change', 'names an event')
+    t.deepEqual(Object.keys(El.events), ['change', 'close'],
+        'has the declared keys only')
+})
+
 test('render: fn receives props, refs, TAG, children, attrs', t => {
     let captured:Record<string, unknown> = {}
 
@@ -235,8 +248,8 @@ test('render: coercer round-trip for number, string, boolean, json', t => {
 test('render: boolean true is bare, false/null/undefined omit, prop-only omits, schema uses String', t => {
     const El = define('ssr-attr-rules')
         .withProps(p => ({
-            on: p.boolean(),
-            off: p.boolean(),
+            lit: p.boolean(),
+            unlit: p.boolean(),
             missing: p.string(),
             internal: p.prop(42),
             count: p.number(),
@@ -245,8 +258,8 @@ test('render: boolean true is bare, false/null/undefined omit, prop-only omits, 
         .setup(() => {})
 
     const html = El.render({
-        on: true,
-        off: false,
+        lit: true,
+        unlit: false,
         missing: undefined as unknown as string,
         internal: 42,
         count: null as unknown as number,
@@ -254,12 +267,12 @@ test('render: boolean true is bare, false/null/undefined omit, prop-only omits, 
 
     // bare attribute for true
     t.ok(
-        /\bon(?:\s|>)/.test(html),
+        /\blit(?:\s|>)/.test(html),
         'true emits bare attribute'
     )
     // false omits
     t.ok(
-        !html.includes('off'),
+        !html.includes('unlit'),
         'false omits attribute'
     )
     // undefined omits
@@ -398,7 +411,7 @@ test('render: declared props serialize unchanged, names unvalidated', t => {
     const El = define('ssr-declared-names')
         .withProps(p => ({
             n: p.number(),
-            on: p.boolean(),
+            lit: p.boolean(),
             s: p.string(),
             j: p.json<{ a:string }>(),
             $odd: p.string(),
@@ -407,13 +420,13 @@ test('render: declared props serialize unchanged, names unvalidated', t => {
         .setup(() => {})
 
     const out = El.render(
-        { n: 3, on: true, s: 'a"b', j: { a: '<' }, $odd: 'v' },
+        { n: 3, lit: true, s: 'a"b', j: { a: '<' }, $odd: 'v' },
         { attrs: { 'data-x': '1' } }
     )
 
     t.equal(
         out,
-        '<ssr-declared-names n="3" on s="a&quot;b"' +
+        '<ssr-declared-names n="3" lit s="a&quot;b"' +
             ' j="{&quot;a&quot;:&quot;&lt;&quot;}" $odd="v"' +
             ' data-x="1"></ssr-declared-names>',
         'declared props serialize exactly as before'
@@ -478,8 +491,8 @@ const PartsEl = define('ssr-parts')
     .withProps(p => ({
         n: p.number(),
         s: p.string(),
-        on: p.boolean(),
-        off: p.boolean(),
+        lit: p.boolean(),
+        unlit: p.boolean(),
         j: p.json<{ a:string }>(),
         sch: p.schema(_partsSchema),
         internal: p.prop(7),
@@ -493,8 +506,8 @@ const PartsEl = define('ssr-parts')
 const partsProps = {
     n: 3,
     s: 'a"b<c',
-    on: true,
-    off: false,
+    lit: true,
+    unlit: false,
     j: { a: '<&>' },
     sch: 12,
     internal: 7,
@@ -530,7 +543,7 @@ test('renderParts: attrs hold declared props, then valid extra attrs', t => {
     const { attrs } = PartsEl.renderParts(partsProps, partsOpts)
     t.deepEqual(
         Object.keys(attrs),
-        ['n', 's', 'on', 'j', 'sch', 'data-x', 'class'],
+        ['n', 's', 'lit', 'j', 'sch', 'data-x', 'class'],
         'declared props first, then extra attrs; no prop-only, null,' +
             ' false or invalid names'
     )
@@ -542,7 +555,7 @@ test('renderParts: attrs hold declared props, then valid extra attrs', t => {
 
 test('renderParts: a true boolean is the empty string', t => {
     const { attrs } = PartsEl.renderParts(partsProps, partsOpts)
-    t.equal(attrs.on, '', 'true boolean serializes to the empty string')
+    t.equal(attrs.lit, '', 'true boolean serializes to the empty string')
 })
 
 // The key is page-wide state, so it is removed even when `fn` throws.
@@ -801,6 +814,12 @@ test('html SSR: function-valued on<event> props are omitted', t => {
         '<button>b</button>', 'omitted on plain element')
     t.ok(!String(html`<${El} onfoo=${fn} />`).includes('onfoo'),
         'omitted on host')
+    const Declared = define('ssr-onkey')
+        .withEvents(e => ({ foo: e() }))
+        .render(() => '')
+        .setup(() => {})
+    t.equal(String(html`<${Declared} onfoo=${fn} />`),
+        '<ssr-onkey></ssr-onkey>', 'omitted on host that declared it')
 })
 
 test('html SSR: static page output is unchanged', t => {

@@ -118,17 +118,19 @@ stays on the server: every link is a full page load.
 
 `components/` runs on both sides:
 
-- `counter.ts` -- a view of a `count` prop it does not own. Its buttons
-  emit `increment` and `decrement`. Its `.render` nests a `Badge`, and
-  its setup binds a derived value to that badge's `label` prop with
-  `bindProp`. Its render is stripped.
+- `counter.ts` -- a view of a `count` prop it does not own. It
+  declares the events `increment` and `decrement` with `withEvents`, and
+  its buttons emit them. A page listens with `onincrement` and
+  `ondecrement`. Its `.render` nests a `Badge`, and its setup binds a
+  derived value to that badge's `label` prop with `bindProp`. Its render
+  is stripped.
 - `badge.ts` -- shows its `label` prop. Kept with `{ client: true }`
   because the list page creates badges in the browser. Its setup
   writes the label text only when it differs from the text already in
   the element. Any setup that writes content the server rendered should
   do the same, so hydrating a page changes nothing in the DOM.
-- `notice.ts` -- a message whose dismiss button emits `dismiss`. Kept
-  with `{ client: true }`.
+- `notice.ts` -- a message whose dismiss button emits its declared event
+  `dismiss`. Kept with `{ client: true }`.
 - `counter.css`, `badge.css` -- component styles. Under plain esbuild
   they load as empty modules (`--loader:.css=empty`).
 

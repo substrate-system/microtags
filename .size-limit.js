@@ -26,8 +26,12 @@ export default [
         // inert HTML document (ADR-018); 4.92 kB naming the directive
         // when the page refuses that policy; 4.98 kB finding
         // mixed-case props on an XHTML page (ADR-018), rounded up to
-        // the next 0.05 kB
-        limit: '5 kB',
+        // the next 0.05 kB; 5.02 kB with declared events (ADR-020);
+        // 5.02 kB with emitted events cancelable by default (ADR-020);
+        // 5.04 kB with host `on` and `off` (ADR-020); 5.04 kB with the
+        // wildcard hook (ADR-020), about 95 B paid for by shorter
+        // equivalent forms elsewhere in core
+        limit: '5.05 kB',
     },
     {
         name: 'microtags/generic',
@@ -42,8 +46,12 @@ export default [
         // (ADR-018); 3.47 kB parsing in an inert HTML document
         // (ADR-018); 3.48 kB naming the directive when the page
         // refuses that policy; 3.52 kB finding mixed-case props on an
-        // XHTML page (ADR-018), rounded up to the next 0.05 kB
-        limit: '3.55 kB',
+        // XHTML page (ADR-018), rounded up to the next 0.05 kB;
+        // 3.58 kB with declared events (ADR-020); 3.58 kB with emitted
+        // events cancelable by default (ADR-020); 3.6 kB with host
+        // `on` and `off` (ADR-020); 3.59 kB with the wildcard hook and
+        // the shorter forms that pay for it (ADR-020)
+        limit: '3.6 kB',
     },
     {
         name: 'microtags/htm',
@@ -70,8 +78,16 @@ export default [
         // the page refuses the Trusted Types policy (ADR-018); 5.53 kB
         // merged with the inert HTML document parse (ADR-018), rounded
         // up to the next 0.05 kB; 5.55 kB with own keys only
-        // read as declared props
-        limit: '5.55 kB',
+        // read as declared props; 5.57 kB with `on<key>` on a host
+        // listening for a declared event (ADR-020)
+        limit: '5.6 kB',
+    },
+    {
+        name: 'microtags/wildcard',
+        path: 'dist/wildcard.js',
+        // `mitt` and its registration (ADR-020); measured 243 B,
+        // rounded up to the next 0.05 kB
+        limit: '250 B',
     },
     {
         name: 'microtags/preact (browser)',
@@ -93,8 +109,14 @@ export default [
         // (ADR-015); 9.28 kB merged with the Host API (ADR-016); 9.36 kB
         // naming the directive when the page refuses the Trusted Types
         // policy (ADR-018); 9.39 kB with own keys only read as
-        // declared props
-        limit: '9.4 kB',
+        // declared props; 9.44 kB with declared events (ADR-020);
+        // 9.48 kB with `on<key>` on a host listening for one;
+        // 9.45 kB with emitted events cancelable by default (ADR-020);
+        // 9.46 kB merged with host `on` and `off` (ADR-020); 9.53 kB
+        // merged with `on<key>` on a host, rounded up to the next
+        // 0.05 kB; 9.54 kB with the wildcard hook (ADR-020); 9.64 kB
+        // with wildcard support built in and `mitt` inlined (ADR-020)
+        limit: '9.65 kB',
     },
     {
         name: 'microtags/bundle/preact',
@@ -105,8 +127,14 @@ export default [
         // 9.39 kB parsing in an inert HTML document and naming the
         // directive when the page refuses the Trusted Types policy
         // (ADR-018); 9.41 kB matching mixed-case names on an XHTML
-        // page (ADR-018)
-        limit: '9.45 kB',
+        // page (ADR-018); 9.47 kB with declared events (ADR-020);
+        // 9.52 kB with `on<key>` on a host listening for one;
+        // 9.48 kB with emitted events cancelable by default (ADR-020);
+        // 9.53 kB merged with host `on` and `off` (ADR-020); 9.56 kB
+        // merged with `on<key>` on a host, rounded up to the next
+        // 0.05 kB; 9.57 kB with the wildcard hook (ADR-020); 9.67 kB
+        // with wildcard support built in and `mitt` inlined (ADR-020)
+        limit: '9.7 kB',
     },
     {
         name: 'microtags/min/alien',

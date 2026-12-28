@@ -25,7 +25,7 @@ _Avoid_: pipeline, config
 
 **Link**:
 One call in the builder chain: `withProps`, `withRefs`, `withContexts`,
-`formAssociated`, or `render`. `setup` is the terminal link.
+`withEvents`, `formAssociated`, or `render`. `setup` is the terminal link.
 _Avoid_: step, method (in prose)
 
 **Prop**:
@@ -79,9 +79,22 @@ to the render function as `children`; the output is attached to the host with
 the original nodes already in place.
 _Avoid_: slot (this is light DOM), children (the render argument)
 
+**Declared event**:
+An event a component lists in its builder chain. Its event name is the
+tag name, a colon and the key it was declared under, and code reads that
+name from the component instead of writing it out.
+_Avoid_: namespaced event, custom event
+
+**Wildcard listener**:
+A handler added to one host with `on('*')`. It hears each event that
+host's component emits by name, declared or not, after the DOM listeners.
+It hears no native event and nothing from descendants. A page opts in by
+importing `microtags/wildcard`.
+_Avoid_: global listener, catch-all
+
 **Statics**:
 The values exposed on a component's class for use outside the browser:
-`TAG`, `refs`, `render`, `renderParts`, and `props`.
+`TAG`, `refs`, `events`, `render`, `renderParts`, and `props`.
 _Avoid_: metadata, class properties
 
 ### Running a component

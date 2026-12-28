@@ -67,7 +67,7 @@ const El = define('preact-ssr-el')
         n: p.number(),
         s: p.string(),
         lit: p.boolean(),
-        off: p.boolean(),
+        unlit: p.boolean(),
         j: p.json<{ a:string }>(),
         internal: p.prop(7),
     }))
@@ -81,7 +81,7 @@ const props = {
     n: 3,
     s: 'a"b<c & d',
     lit: true,
-    off: false,
+    unlit: false,
     j: { a: '<&>"\'' },
     internal: 9,
 }
@@ -101,13 +101,13 @@ test('toPreact: a true boolean is bare, false and null are absent', t => {
     const out = renderToString(h(C, {
         n: 1,
         lit: true,
-        off: false,
+        unlit: false,
         s: null as unknown as string,
     }))
     const { attrs } = parseHost(out)
     t.ok(/<preact-ssr-el[^>]*\slit[\s>]/.test(out) && !/\slit=/.test(out),
         'the true boolean is a bare attribute')
-    t.ok(!('off' in attrs), 'the false boolean is absent')
+    t.ok(!('unlit' in attrs), 'the false boolean is absent')
     t.ok(!('s' in attrs), 'the null prop is absent')
 })
 

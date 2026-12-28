@@ -160,6 +160,39 @@ export async function check (bundle) {
         ok('disposing the outer effect disposes the inner one',
             innerRuns === 0)
 
+        // Declared events and the wildcard need only this bundle.
+        const Bell = define('imt-bell')
+            .withEvents(e => ({ ring: e() }))
+            .setup(ctx => ({
+                ring: () => ctx.emit(ctx.events.ring, 3),
+            }))
+        const bell = document.createElement('imt-bell')
+        document.body.appendChild(bell)
+
+        const wild = []
+        const onAny = (type, event) => { wild.push({ type, event }) }
+        bell.on('*', onAny)
+        bell.ring()
+        ok('a wildcard handler gets the name and the event',
+            wild.length === 1 &&
+            wild[0].type === 'imt-bell:ring' &&
+            wild[0].event instanceof window.CustomEvent &&
+            wild[0].event.type === 'imt-bell:ring' &&
+            wild[0].event.detail === 3)
+
+        bell.off('*', onAny)
+        bell.ring()
+        ok('a removed wildcard handler is not called again',
+            wild.length === 1)
+
+        ok('the class has the declared event names',
+            Bell.events.ring === 'imt-bell:ring')
+        const heard = []
+        bell.on(bell.events.ring, event => { heard.push(event.detail) })
+        bell.ring()
+        ok('a host listener hears the declared event',
+            heard.join() === '3')
+
         const scripts = performance.getEntriesByType('resource')
             .filter(e => e.name.includes('/dist/'))
         ok('the page loaded one microtags file', scripts.length === 1)

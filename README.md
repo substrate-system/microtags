@@ -20,6 +20,7 @@ This package adds some provisions for serverside rendering.
 |-------|---------------------|
 | `microtags` | <!-- size -->4.96 KB<!-- /size --> |
 | `microtags/htm` | <!-- size:htm -->2.05 KB<!-- /size:htm --> |
+| `microtags/wildcard` | <!-- size:wildcard -->0.24 KB<!-- /size:wildcard --> |
 | `microtags/preact` | <!-- size:preact -->0.92 KB<!-- /size:preact --> |
 | `microtags/bundle` (everything) | <!-- size:bundle -->9.38 KB<!-- /size:bundle --> |
 | `microtags/bundle/preact` (everything) | <!-- size:bundle-preact -->9.44 KB<!-- /size:bundle-preact --> |
@@ -45,6 +46,7 @@ This package adds some provisions for serverside rendering.
 - [Serverside Example](#serverside-example)
   * [`.TAG`](#tag)
   * [`.refs`](#refs)
+  * [`.events`](#events)
 - [Hydration](#hydration)
 - [API](#api)
   * [`define`](#define)
@@ -54,6 +56,10 @@ This package adds some provisions for serverside rendering.
     + [`p.json`](#pjson)
     + [`p.schema`](#pschema)
   * [`builder.withRefs(fn)`](#builderwithrefsfn)
+  * [`builder.withEvents(fn)`](#builderwitheventsfn)
+    + [Host `on` and `off`](#host-on-and-off)
+    + [Wildcard listeners](#wildcard-listeners)
+    + [Event keys](#event-keys)
   * [`builder.withContexts`](#builderwithcontexts)
     + [`.withContexts` Example](#withcontexts-example)
   * [`builder.formAssociated()`](#builderformassociated)
@@ -87,6 +93,7 @@ This package adds some provisions for serverside rendering.
   * [`microtags/htm`](#microtagshtm)
     + [What escaping does not cover](#what-escaping-does-not-cover)
   * [`microtags/render-support`](#microtagsrender-support)
+  * [`microtags/wildcard`](#microtagswildcard)
   * [`microtags/preact`](#microtagspreact)
     + [`events` argument](#events-argument)
     + [Hydration with Preact](#hydration-with-preact)
@@ -121,7 +128,8 @@ npm i -S microtags
 No build step needed. Load one file for your
 [signal engine](#signals). Each is a minified ES module holding the
 signals library, core, `context`, the `render` helpers, the browser
-`htm` templater and the signal API.
+`htm` templater, the signal API and
+[wildcard listener](#wildcard-listeners) support.
 
 ```html
 <script type="importmap">
@@ -609,6 +617,12 @@ export function render () {
 }
 ```
 
+### `.events`
+
+The names of the events declared with
+[`withEvents`](#builderwitheventsfn), such as `Tabs.events.change`. Use it
+to listen for a component's events without writing out the name.
+
 ---------------------------------------------------------------------
 
 ## Hydration
@@ -651,13 +665,14 @@ The object returned by [`define`](#define). Includes methods:
 | `.withProps(fn, options?)` | `ComponentBuilder` | Declare reactive attributes, with optional `reflect` and `inner` lists. See [Props](#props). |
 | `.withRefs(fn)` | `ComponentBuilder` | Declare DOM refs resolved once the element connects. See [Refs](#refs-1). |
 | `.withContexts(fn)` | `ComponentBuilder` | Consume context values published by an ancestor. See [`withContexts`](#withcontexts). |
+| `.withEvents(fn)` | `ComponentBuilder` | Declare the events the component emits. See [`withEvents`](#builderwitheventsfn). |
 | `.formAssociated()` | `ComponentBuilder` | Make hosts form-associated custom elements. See [`.formAssociated`](#builderformassociated). |
 | `.render(fn, opts?)` | `ComponentBuilder` | Attach a server-render function. See [`.render`](#builderrenderfn-options) below. Not to be confused with the DOM helper [`microtags/render`](#microtagsrender). |
 | `.setup(fn)` | `MicrotagElementClass` | Registers the custom element and returns its class. See [`setup`](#setup) below. |
 
-Methods `withProps`, `withRefs`, `withContexts` and `formAssociated` each
-return a new builder, so they chain in any order; `setup` ends the chain by
-registering the element.
+Methods `withProps`, `withRefs`, `withContexts`, `withEvents` and
+`formAssociated` each return a new builder, so they chain in any order;
+`setup` ends the chain by registering the element.
 
 ---------------------------------------------------------
 
@@ -844,6 +859,164 @@ If there are no `data-ref` attribtues in the HTML, use CSS query selectors.
     code:  r.one('code'),    // host.querySelector('code')
     items: r.all('li'),      // host.querySelectorAll('li')
 }))
+```
+
+
+---------------------------------------------------------------------
+
+
+### `builder.withEvents(fn)`
+
+Declare the events a component emits. The callback gets a function, `e`,
+and returns a record with one key per event. Pass the type of the event's
+`detail` as `e<Detail>()`; `e()` declares an event with no detail. The DOM
+turns an emitted `undefined` detail into `null`, so that is what a listener
+receives, and what its `detail` type says.
+
+```ts
+const Tabs = define('x-tabs')
+    .withEvents(e => ({
+        change: e<{ index:number }>(),
+        close: e(),
+    }))
+    .setup(ctx => {
+        ctx.emit(ctx.events.change, { index: 2 })
+    })
+
+Tabs.events.change    // 'x-tabs:change'
+```
+
+Each event is named `<tag name>:<key>`, so it is not mistaken for a native
+event or for another component's. Read the name from `events` instead of
+writing it out. The same frozen object is in three places:
+
+- `Tabs.events`, on the class. It works in Node too.
+- `host.events`, on every element of that class.
+- `ctx.events`, in setup.
+
+A component with no `withEvents` has an empty `events` object.
+
+`ctx.emit` adds no prefix: it dispatches the name it is given. A declared
+name is an ordinary event name, so it works with `addEventListener`:
+
+```ts
+document.body.addEventListener(Tabs.events.change, ev => {
+    // ...
+})
+```
+
+#### Host `on` and `off`
+
+Every host has `on(name, handler, options?)` and `off`, which call
+`addEventListener` and `removeEventListener` with the same arguments. The
+types refuse a plain string and a name whose `detail` type the host does not
+declare, and the handler's event is typed:
+
+```ts
+const tabs = new Tabs()
+
+const onChange = (ev:EventOf<typeof Tabs, 'change'>) => {
+    ev.detail.index     // number
+    ev.currentTarget    // the host
+}
+
+tabs.on(tabs.events.change, onChange)
+tabs.off(tabs.events.change, onChange)
+
+tabs.on('change', onChange)    // type error: not a declared name
+```
+
+A name's type holds only its `detail` type, not the component it came from.
+So a name from another component compiles when its `detail` type matches one of
+the host's events, and the listener then waits for that other component's
+event. Read the name from the host's own `events`, or from its class.
+
+The handler can be a function or an object with a `handleEvent` method, and
+it receives the event, so it can call `ev.preventDefault()`.
+
+Use `ev.currentTarget` to reach the host you called `on` on. It is the host
+only while the handler runs: the DOM sets it to `null` afterwards, so code that
+continues after an `await` must read it first:
+
+```ts
+tabs.on(tabs.events.change, async ev => {
+    const host = ev.currentTarget
+    await save(ev.detail.index)
+    host.focus()    // ev.currentTarget is null by now
+})
+```
+
+`ev.target` is the element that emitted the event. It is a host of the same
+component, the listening one or a same-tag descendant, unless other code
+dispatches that event name from elsewhere.
+
+The listener belongs to the caller. It stays when the host disconnects,
+until you call `off`. In a component's `setup`, use
+[`ctx.on`](#ctx-methods) to listen on another host and have the listener
+removed for you.
+
+`on`, `off` and `events` exist on a host only once its class is defined.
+Before that, read the name from the class and use `addEventListener`:
+
+```ts
+el.addEventListener(Tabs.events.change, ev => {
+    // ...
+})
+```
+
+Those three names are taken, so [`withProps`](#builderwithprops) refuses them
+as prop names in its types. A [host API](#buildersetupctx) member with one of
+the names shadows it while the host is set up.
+
+#### Wildcard listeners
+
+Import [`microtags/wildcard`](#microtagswildcard) to hear every event one host
+emits by name:
+
+```ts
+import 'microtags/wildcard'
+
+const log = (type:string, event:CustomEvent) => {
+    // type === event.type, e.g. 'x-tabs:change'
+}
+
+tabs.on('*', log)
+tabs.off('*', log)
+```
+
+The handler runs for each `ctx.emit(name, ...)` of that host, whether or not
+the name was declared, and after the DOM listeners. It does not run for:
+
+* native events
+* an `Event` object passed to `ctx.emit`
+* events that bubble up from a descendant, even one with the same tag
+
+Like other `on` listeners, it stays when the host disconnects. It takes no
+`options`. An error thrown in a wildcard handler stops the remaining ones and
+comes out of `ctx.emit`.
+
+Without the import, `on('*')` throws. The [no-build bundles](#import-map)
+have it built in, so they need no import. `ctx.emit('*')` always throws.
+
+#### Event keys
+
+The key is used exactly as written. Prefer lower-case keys, so that a
+listener prop in the templater reads `onincrement`.
+
+In the [browser templater](#microtagshtm), `on<key>` on a host listens for
+the declared event. A key that is also a native event name, such as `click` or
+`change`, therefore takes that prop away from the native event on the
+component's hosts: once `click` is declared, `onclick` no longer hears
+native clicks there. Use `addEventListener` to hear the native event.
+
+Calling `withEvents` again replaces the first set of events.
+
+```ts
+class ComponentBuilder {
+    withEvents<E extends Record<string, EventName<unknown>>> (
+        fn:(e:EventsDSL) => E
+    ):ComponentBuilder<Props, RefDefs, CtxDefs, FormAssoc, E>
+}
 ```
 
 
@@ -1095,8 +1268,8 @@ use each.
 ### `builder.setup(ctx)`
 
 Registers the custom element via `customElements.define` and returns the
-element class. The returned class exposes `.TAG` and `.refs` as static
-members, for use in [serverside rendering](#serverside-example).
+element class. The returned class exposes `.TAG`, `.refs` and `.events` as
+static members, for use in [serverside rendering](#serverside-example).
 
 ```ts
 class ComponentBuilder {
@@ -1104,9 +1277,10 @@ class ComponentBuilder {
         fn:(ctx:SetupContext<
             Props,
             RefsMap<RefDefs>,
-            ContextsMap<CtxDefs>
+            ContextsMap<CtxDefs>,
+            Events
         >) => Api|void
-    ):MicrotagElementClass<Props, RefDefs, Api>
+    ):MicrotagElementClass<Props, RefDefs, Api, Events>
 }
 ```
 
@@ -1154,16 +1328,18 @@ again later, setup runs again.
 The argument passed to the callback given to `setup`.
 
 ```ts
-ctx:SetupContext<Props, RefsMap<RefDefs>, ContextsMap<CtxDefs>>
+ctx:SetupContext<Props, RefsMap<RefDefs>, ContextsMap<CtxDefs>, Events>
 ```
 
 ##### `ctx` Methods
 
 | Method | Returns | Description |
 |--------|---------|-------------|
+| `.host` | `HTMLElement` | Not a method: the host element, typed with the declared props, `on`, `off` and `events`. Members of the [Host API](#buildersetupctx) that `setup` returns are not on its type. |
+| `.events` | `object` | Not a method: the names of the declared events, the same object as the class's `.events`. See [`withEvents`](#builderwitheventsfn). |
 | `.peek(signal)` | `T` | Read a signal's current value without subscribing, even inside `ctx.effect`. |
-| `.on(target, type, handler, options?)` | `void` | Add a DOM event listener, auto-removed on teardown (a microtask after disconnect). |
-| `.emit(event)` / `.emit(name, detail?, options?)` | `boolean` | Dispatch a pre-built `Event` as-is, or construct and dispatch a bubbling `CustomEvent` from a name. Returns `dispatchEvent`'s result: `false` if a cancelable event had `preventDefault()` called. |
+| `.on(target, type, handler, options?)` | `void` | Add a DOM event listener, auto-removed on teardown (a microtask after disconnect). A declared name as `type` types the handler's event. |
+| `.emit(event)` / `.emit(name, detail?, options?)` | `boolean` | Dispatch a pre-built `Event` as-is, or construct and dispatch a `CustomEvent` from a name. It bubbles and is cancelable unless `options` say otherwise. The `detail` of a name from `ctx.events` is checked against its declared type; any other string takes any `detail`. Returns `dispatchEvent`'s result: `false` if a listener called `preventDefault()` on a cancelable event. Throws for the name `'*'`. |
 | `.effect(fn)` | `void` | Run an effect that auto-tracks the signals it reads. Auto-disposed on teardown. |
 | `.bind(signal, element, options?)` | `void` | Bind a signal to a DOM element property, auto-cleaned on teardown. |
 | `.onCleanup(fn)` | `void` | Register custom teardown, run a microtask after disconnect. |
@@ -1350,30 +1526,66 @@ test('all refs resolve', t => {
 
 ## Typed Events
 
-`TypedEvent<Target, Detail>` is a type-only helper that narrows
-`CustomEvent` to a specific `target` and `detail`. Combine it with
-`HTMLElementEventMap` augmentation for app-wide type-safe events.
+Declare a component's events with [`withEvents`](#builderwitheventsfn), and
+their names carry the type of each event's `detail`. There is nothing else to
+declare.
 
 ```ts
-import type { TypedEvent } from 'microtags'
+import { define, type EventOf } from 'microtags'
 
-type TabsChangedEvent = TypedEvent<InstanceType<typeof XTabs>, { index:number }>
+const Tabs = define('x-tabs')
+    .withEvents(e => ({ change: e<{ index:number }>() }))
+    .setup(ctx => {
+        ctx.emit(ctx.events.change, { index: 2 })
+    })
+```
 
-declare global {
-    interface HTMLElementEventMap {
-        'tabs:changed':TabsChangedEvent
-    }
+A handler written in place gets its event type from the name, both in a
+page and in another component's `setup`:
+
+```ts
+// in a page
+tabs.on(tabs.events.change, ev => {
+    ev.detail.index     // number
+    ev.currentTarget    // the Tabs host
+})
+
+// in another component; removed on disconnect
+define('x-panel')
+    .withRefs(r => ({ tabs: r.one('x-tabs') }))
+    .setup(ctx => {
+        ctx.on(ctx.refs.tabs, Tabs.events.change, ev => {
+            ev.detail.index    // number
+        })
+    })
+```
+
+In a handler given to a host's `on`, `ev.currentTarget` is that host, but only
+while the handler runs. The DOM sets it to `null` afterwards, so read it before
+an `await`. `ev.target` is the element that emitted the event: a host of the
+same component, the listening one or a same-tag descendant, unless other code
+dispatches that event name from elsewhere.
+
+`ctx.on` narrows neither `ev.target` nor `ev.currentTarget`, because the
+listener may be on any target, such as an ancestor of the host. So it refuses
+a handler typed with `EventOf`, below; type that one as `CustomEvent<Detail>`,
+with `null` in place of an `undefined` in the declared detail. For
+`e<number | undefined>()` that is `CustomEvent<number | null>`.
+
+For a handler declared on its own, `EventOf<typeof El, key>` is the event
+that `on` hands it:
+
+```ts
+const onChange = (ev:EventOf<typeof Tabs, 'change'>) => {
+    ev.detail.index    // number
 }
 
-// Emitting from setup:
-ctx.emit('tabs:changed', { index: 2 })
-
-// Listening, fully typed:
-ctx.on(tabsEl, 'tabs:changed', ev => {
-    ev.target   // the XTabs instance
-    ev.detail   // { index:number }
-})
+tabs.on(Tabs.events.change, onChange)
 ```
+
+For an event that is not declared with `withEvents`,
+`TypedEvent<Target, Detail>` narrows `CustomEvent` to a specific `target` and
+`detail`.
 
 ## Templates
 
@@ -1902,6 +2114,31 @@ when what it reads changes. A prop bound this way is read-only inside the
 component. An `on*` function is an event listener. To pass a function as
 the value of a component prop, return it from a thunk, `${() => format}`.
 
+**Declared events.** On a component that declared its events with
+[`withEvents`](#builderwitheventsfn), `on<key>` listens for the declared
+event:
+
+```ts
+const Counter = define('x-counter')
+    .withEvents(e => ({ increment: e() }))
+    .render(() => html`<button>Add</button>`)
+    .setup(ctx => {
+        ctx.on(ctx.host, 'click', () => {
+            ctx.emit(ctx.events.increment)
+        })
+    })
+
+// listens for 'x-counter:increment'
+mount(el, html`<${Counter} onincrement=${() => { count.value++ }} />`)
+```
+
+The rest of the prop name must be the key exactly, including its case: a
+key `valueChanged` needs `onvalueChanged`. For any other name, and on a
+plain element, `on<name>` listens for the event called `<name>`. A
+component that declares `click` therefore takes `onclick` away from the
+native click on its hosts; use `addEventListener` there to hear the
+native event. The server drops all of these props.
+
 #### What escaping does not cover
 
 Escaping keeps an interpolated string from becoming markup. It does not
@@ -1959,6 +2196,23 @@ either needs this import. See
 
 ---
 
+### `microtags/wildcard`
+
+Support for [`host.on('*', handler)`](#wildcard-listeners). Import it once on
+the page, for its side effect, before the first `on('*')`:
+
+```ts
+import 'microtags/wildcard'
+```
+
+It is separate from core so that a page without wildcard listeners does not
+download [`mitt`](https://github.com/developit/mitt), which holds the handlers.
+The same import works with `microtags` and `microtags/generic`. The
+[no-build bundles](#import-map) already include it. See
+[ADR-020](./docs/adr/ADR-020-declared-events.md).
+
+---
+
 ### `microtags/preact`
 
 Use a microtags component inside a Preact app, rendered on the server
@@ -1985,7 +2239,8 @@ import { NumberInput } from './number-input.js'  // the microtags web component
 
 // callback prop name -> DOM event name
 export const PreactNumberInput = toPreact(NumberInput, {
-    events: { onChange: 'number-input:change' },
+    // declared with `withEvents`; the name is 'number-input:change'
+    events: { onChange: NumberInput.events.change },
 })
 ```
 
@@ -1995,6 +2250,11 @@ The `events` option maps a Preact-style callback prop to the DOM event the web
 component emits. Preact code doesn't usually listen for custom DOM events,
 and a name with a colon and a hyphen doesn't work well as a JSX prop.
 So the adapter gives you a normal-looking callback prop instead.
+
+Read the name of an event declared with
+[`withEvents`](#builderwitheventsfn) from the class, as above. The `events`
+static is there on the server too. Any other DOM event name works as a
+plain string.
 
 ```ts
 // server

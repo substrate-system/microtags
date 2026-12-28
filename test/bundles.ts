@@ -60,6 +60,7 @@ const NON_ADAPTER_ENTRIES = [
     'htm.js',
     'htm.browser.js',
     'render-support.js',
+    'wildcard.js',
     'signals/alien.js',
     'signals/preact.js',
     'generic/index.js',
@@ -71,6 +72,12 @@ const NON_ADAPTER_ENTRIES = [
 ]
 
 const GENERIC = ['index', 'context', 'htm.browser'].map(n => `generic/${n}`)
+
+// core, and the entries with core's code swapped for the generic one
+const NO_WILDCARD = ['index', ...GENERIC].flatMap(n => [
+    ...withChunks(`${n}.js`),
+    path.join(DIST, `${n}.cjs`),
+])
 
 const MARKERS:Marker[] = [
     {
@@ -107,6 +114,23 @@ const MARKERS:Marker[] = [
             ...withChunks(`${n}.js`),
             path.join(DIST, `${n}.cjs`),
         ]))],
+    },
+    {
+        name: 'mitt import',
+        marker: '"mitt"',
+        control: [
+            ...withChunks('wildcard.js'),
+            path.join(DIST, 'wildcard.cjs'),
+        ],
+        checked: [...new Set(NO_WILDCARD)],
+    },
+    {
+        // `mitt` looks up its own wildcard handlers this way, minified
+        // or not; only the no-build bundles inline it
+        name: 'inlined mitt',
+        marker: '.get("*")',
+        control: BUNDLE.map(f => path.join(DIST, f)),
+        checked: [...new Set([...NO_WILDCARD, ...MIN_SIGNALS])],
     },
     {
         // the bundles inline it; `--keep-names` keeps this name

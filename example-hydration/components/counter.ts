@@ -5,12 +5,16 @@ import { computed } from '../signals.js'
 import './counter.css'
 
 /**
- * A view of a count it does not own. The buttons emit `increment` and
- * `decrement`; whoever passes `count` decides what they do.
+ * A view of a count it does not own. The buttons emit the declared
+ * events `increment` and `decrement`; whoever passes `count` decides what they do.
  */
 export const Counter = define('hydra-counter')
     .withProps(p => ({
         count: p.number(),
+    }))
+    .withEvents(e => ({
+        increment: e(),
+        decrement: e(),
     }))
     .withRefs(r => ({
         current: r.one<InstanceType<typeof Badge>>(),
@@ -46,6 +50,10 @@ export const Counter = define('hydra-counter')
         // the badge's label reads through to the computed
         bindProp(ctx.refs.current, 'label', label)
 
-        ctx.on(ctx.refs.inc, 'click', () => { ctx.emit('increment') })
-        ctx.on(ctx.refs.dec, 'click', () => { ctx.emit('decrement') })
+        ctx.on(ctx.refs.inc, 'click', () => {
+            ctx.emit(ctx.events.increment)
+        })
+        ctx.on(ctx.refs.dec, 'click', () => {
+            ctx.emit(ctx.events.decrement)
+        })
     })

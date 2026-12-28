@@ -71,21 +71,85 @@ The server templater imports the support module at load; the browser templater c
 `_createHost`. `test/index.ts` and `test/ssr.ts` import the server
 templater, so a test that needs "nothing registered" must clear the
 symbol (browser) or run a fixture in its own process (SSR, see
-`test/fixtures/render-unregistered.ts`). Core is within about 25 B of
+`test/fixtures/render-unregistered.ts`). Core is within about 10 B of
 its size limit, so prefer the shortest equivalent code there.
 README's size table is filled by `scripts/inject-size.ts` (run by the
 `version` script): each `MARKERS` row is keyed on a `.size-limit.js`
 `name` and needs its `<!-- size:x -->` markers in README, or it throws.
 
-The `MicrotagElementClass` type is parameterized by both `Props` and
-`RefDefs`. Changing its signature requires updating all call sites in
-`setup()` and any type tests in `test/types.ts`.
+The `MicrotagElementClass` type is parameterized by `Props`, `RefDefs`,
+`Api` and `Events`. Changing its signature requires updating all call
+sites in `setup()` and any type tests in `test/types.ts`. `Events` is
+also the last parameter of `MicrotagHost`, `ComponentBuilder` and
+`SetupContext`, and defaults to no events. It maps each key to its
+`EventName<Detail>`, so it is the type of the `events` object itself.
+A new link must pass every parameter on, or the types declared before
+it are lost. `EventsDSL` is two signatures on purpose: with one
+defaulted parameter, TypeScript infers `Detail` from the callback's
+return type and `e()` declares `unknown`, not `null`.
+
+`on` and `off` are typed by two interfaces, `HostOn` and `HostOff`, whose
+polymorphic `this` makes a handler's `target` the whole host, Host API
+included. `HostListeners` extends both. Do not name
+`MicrotagHost<Props, Api, Events>` in them: builder chains then fail with
+TS2590. Never put `Omit` on them, since it fixes `this`: for a Host API
+that shadows one method, `MicrotagHost` intersects the other's interface.
+All three must stay exported from `src/index.ts`, or a project that emits
+declarations gets TS4023.
+A public type that takes a component class must not require its instance
+to be an `HTMLElement`: a Host API may shadow a member with another type
+(ADR-016). Constrain the class with `new ():object`, as `EventOf` does.
+`event.target` and `event.currentTarget` read as `EventTarget & Host`, so
+test them by assignability, not `Equal`. The `_noApiHost` assertion in
+`test/types.ts` writes out the handler's event, so a change to `HostEvent`
+changes it too. A fixture must not declare a prop named `on`, `off` or
+`events`: `withProps` refuses them.
+
+`ctx.host` is `MicrotagHost` with no Host API (`ContextHost` in
+`src/types.ts`). Never put `Api` in the type of `setup`'s argument: it is
+inferred from what `setup` returns, and inference then fails for every
+component. The default `Props` of `SetupContext` has an index signature,
+so a type that maps over `Props` there must treat `string` keys as no
+props. `types.ts` and `builders.ts` import each other, as types only.
+
+After any change to a public type, re-emit `dist/*.d.ts` before reading
+type errors. `test/types.ts` and `example-hydration/` resolve `microtags`
+to `dist/`, so a stale copy reports errors that the source no longer has.
+`ctx.emit` has one signature for both kinds of name, with its arguments
+conditional on the name's type (`EmitArgs` in `src/types.ts`). Do not
+split it into overloads: a declared name with a wrong detail is also a
+string, so it would match the plain one. To take a string but refuse a
+declared name, use `PlainName`; literals and `string` both fit it.
+The condition does not distribute over a union of names: distributed, a
+call would compile when its detail fits any one name. `Meet` intersects
+the details of the declared names instead. When nothing fits them all
+that is `never`, which also passes the `[Detail] extends [null]` test, so
+the `never` branch comes first or the detail becomes optional again.
+
+A listener reads `Heard<Detail>` (`src/types.ts`), with `null` for a
+declared `undefined`; `ctx.emit` takes `Detail` itself. Docs that tell an
+author how to annotate a handler must give the listener's form.
+
+`host.on` accepts another component's name when the detail types match,
+since a name's type holds only its detail type. Do not write in docs that
+only the host's own names compile. The `on<key>` rule of the browser
+templater is stated in the README (`withEvents` and `microtags/htm`), the
+doc comment on `withEvents` and ADR-020: change them together.
+
+The factory puts the one frozen `events` object (ADR-020) on the class
+and on the element prototype by assignment, before it defines the prop
+accessors, since assigning after them would call a prop's setter.
 
 `test/types.ts` holds compile-time `Expect<Equal<...>>` assertions only;
 it runs as part of `npm run typecheck`. To check that a type is a public
 export, import it from `'microtags'` there: that resolves to `dist/`
 through the package self-reference, so rebuild before typechecking.
 Type-only exports from `src/index.ts` add no bytes to the core bundle.
+A type-only change can still move the two no-build bundles by tens of
+bytes: esbuild picks minified names by letter frequency in the source,
+type text included. To confirm, build the bundle before and after with
+`--minify-whitespace --minify-syntax` only: the output is identical.
+If a limit is then exceeded, try an equivalent spelling of the types.
 
 SSR tests (`npm run test:ssr`) run under Node with no DOM. Browser
 tests (`npm test`) require `npm run typecheck` to pass first. Both
@@ -93,8 +157,15 @@ suites must stay green: `npm run gate` runs them with every other
 check, in cost order. Build runs before typecheck there because
 `test/types.ts` resolves `microtags` to `dist/`. Playwright is not in
 the gate. tapout serves on a fixed port (8123) shared with other
-worktrees, so two browser runs at once fail with `EADDRINUSE`; wait
-for the port to free and retry rather than killing the other run.
+worktrees and with other repos that use tapout, so two browser runs at
+once fail with `EADDRINUSE`; wait for the port to free and retry rather
+than killing the other run. A fuzz run elsewhere can hold the port for
+hours. To iterate meanwhile, copy tapout's `dist` and `package.json`
+into an ignored directory of the checkout, change `PORT` in the copy's
+`dist/index.js` and pipe the test bundle to its `cli.js`. To run the
+gate's steps in parallel, build first, keep the three browser suites in
+one sequence, and keep `test:hydration` and `test:hydration-dev` in
+another, since both rewrite `dist/build.js`.
 tapzero's `t.throws` returns a Promise, so a sync test asserting a
 throw should use `try`/`catch` and `t.ok`.
 
@@ -244,7 +315,10 @@ per engine, so a page has one copy of it. Their entries,
 `src/bundle/index.ts` and `src/bundle/preact.ts`, re-export core,
 context, render and the browser templater, and call `signals()` with
 named imports of the library (a namespace import would keep unused
-library code). A new public browser export from one of those modules
+library code). They also import `src/wildcard.ts` for its side effect,
+which inlines `mitt`. That import comes last because its position changes
+the brotli size: measure with a real `build:bundle` and `size-limit`
+before moving it. A new public browser export from one of those modules
 reaches both automatically; a new module must be added to both
 entries. `build:bundle` builds the alien one with the esbuild CLI and
 the Preact one with `scripts/generic.ts bundle`, which applies the
@@ -261,6 +335,27 @@ suites build from `src/index.ts`), so they cover the whole returned API,
 `batch`, `untracked` and effect ownership included. `npm run generic
 -- bundle` rebuilds just the Preact bundle, for a quick mutant check.
 `test/bundles.ts` fails on any other `*.min.js` in `dist/`.
+
+### Wildcard (`src/wildcard.ts`, ADR-020)
+
+`microtags/wildcard` stores `mitt` under `Symbol.for('microtags.wildcard')`
+as a factory. Core calls it on a host's first `on('*')` and keeps the
+result on the host as `_w`, through teardown. It uses `on`, `off` and
+`emit` of that emitter; this shape is a contract between package copies,
+so changing it needs a new key. Core must never import `mitt` or the
+wildcard module (`test/bundles.ts` checks). The entry uses no reactivity,
+so it has no generic twin. Do not wrap the `_w.emit` call in a
+`try`/`catch`: a throwing handler comes out of `ctx.emit` by decision.
+
+A `test/bundles.ts` marker is matched as a substring of unminified code,
+comments included, so use the quoted specifier for a dependency
+(`"mitt"`, since `mitt` alone matches "submitted"). A quoted specifier
+finds an external import only; code inlined in a minified bundle needs a
+marker of its own, such as a string the library compares with.
+
+A class field typed but never initialised still emits code and an own
+property. In `src/factory.ts` write it with `declare`, which costs
+nothing.
 
 ### Page environments (`test/env/`)
 
@@ -381,6 +476,15 @@ flag that skips static attribute values, and a bound attribute's first
 run calls `_setAttr(..., keep)` so it writes only on a mismatch. Assert
 this with a `MutationObserver` (`attributes`, `subtree`) attached
 before `mount` and read with `takeRecords()`.
+
+In `_bindHost`, `on<key>` listens for `type.events[key]`. The key may
+come from data and `events` has a normal prototype, so look it up with
+`Object.hasOwn` only, or `onconstructor` reads an inherited member. The
+check is here because a prototype-less `events` object costs core bytes.
+A class may come from an older copy of microtags, since `_isMicrotag`
+asks for `TAG` and `props` only: treat any newer static, `events`
+included, as possibly missing. Equivalent forms of that lookup move the
+two bundles by up to 70 B, so measure both before reshaping it.
 
 `value`, `checked` and `selected` on `input`, `textarea`, `select` and
 `option` go through `_setAttr` as DOM properties, never attributes, and
@@ -583,11 +687,14 @@ in the same commit.
 `client/index.ts` reads the state script (`STATE_ID`, defined in
 `state.ts` and re-exported by `server/scaffold.ts`; client code must not
 import `server/`) and mounts `Layout` into `#root`. Components pass
-data up with `ctx.emit` and pages wire `on<event>` props to `State`
-functions; a component drives a nested host by assigning a signal to
-its prop accessor. The root typecheck sets `customConditions:
+data up by emitting events declared with `withEvents`, and pages wire
+`on<key>` props to `State` functions. A test that listens on a host reads
+the name from the class (`Counter.events.increment`), since the bare key
+is not emitted; a component drives a nested host by assigning a signal to
+its prop accessor. The root `tsconfig.json` sets `customConditions:
 ["browser"]` so `microtags/htm` types resolve to the browser build
-(with `mount`). `test/index.ts` imports example components, so `npm
+(with `mount`), in the editor as in the root typecheck;
+`server/tsconfig.json` clears it. `test/index.ts` imports example components, so `npm
 test`'s esbuild passes `--loader:.css=empty`.
 Pages import `microtags/htm`, which in `test/index.ts` resolves to
 `dist/htm.browser.js`, a different copy from `src/htm.browser.js`.
@@ -600,8 +707,8 @@ Tests may still mount pages with `mount` from `'microtags/htm'`.
 `Badge` and `Notice` keep their render (`client: true`) because pages
 create them in the browser; `Counter` is stripped and the client entry
 asserts that. `Counter` takes one `count` prop, owns no signal, and
-emits `increment`/`decrement` with no detail. After a signal is
-assigned to a prop accessor, the host's HTML attribute is no longer
+emits its declared `increment`/`decrement` with no detail. After a signal
+is assigned to a prop accessor, the host's HTML attribute is no longer
 updated, so neither tests nor docs may read the attribute as the
 current value.
 
@@ -771,11 +878,15 @@ four size entries (`microtags`, `generic`, both bundles). Brotli sizes
 of the bundles swing by tens of bytes when equivalent statements are
 reordered, and with the installed signals version (no lockfile), so
 measure the base commit in the same install and try equivalent orders
-before raising a limit. To compare many forms quickly, build each in
-its own copy of `src/`, `scripts/` and the config files, without the
-`tsc` step, which does not affect sizes. That step also ends
-`build-esm` on a type error, which leaves the generic entries and
-bundles stale, so check the exit code before reading sizes.
+before raising a limit. Look for longer forms in existing core code as
+well: they can pay for an addition. To compare many forms quickly, use
+esbuild's JavaScript API with `write: false`: the `build-esm` options,
+then a second, minified bundle of `index.js`. Prefix that with
+`"use strict";`, take its brotli size at quality 11 and subtract 16: it
+equals size-limit's number. Leave out the `tsc` step, which does not
+affect sizes. In a real build that step ends `build-esm` on a type
+error, which leaves the generic entries and bundles stale, so check the
+exit code before reading sizes.
 
 ### HTML strings to nodes (`src/parse.ts`, ADR-018)
 

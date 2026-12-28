@@ -9,6 +9,11 @@ const MARKERS:[string, string, string][] = [
     ['microtags', '<!-- size -->', '<!-- /size -->'],
     ['microtags/htm', '<!-- size:htm -->', '<!-- /size:htm -->'],
     [
+        'microtags/wildcard',
+        '<!-- size:wildcard -->',
+        '<!-- /size:wildcard -->',
+    ],
+    [
         'microtags/preact (browser)',
         '<!-- size:preact -->',
         '<!-- /size:preact -->',

@@ -24,13 +24,15 @@ export function makeSetupContext<
     refs:Record<string, Element | Element[]>,
     contexts:Record<string, unknown>,
     cleanups:(() => void)[],
+    events?:Readonly<Record<string, string>>,
     internals?:ElementInternals
-):SetupContext<Props, any, any> {
-    const ctx:SetupContext<Props, any, any> = {
-        host,
+):SetupContext<Props, any, any, any> {
+    const ctx:SetupContext<Props, any, any, any> = {
+        host: host as SetupContext<Props, any, any, any>['host'],
         props,
         refs,
         contexts,
+        events: events!,
 
         peek: sig => sig.peek(),
 
@@ -50,23 +52,31 @@ export function makeSetupContext<
         },
 
         emit (
-            nameOrEvent:Event | string,
+            nameOrEvent:Event|string,
             detail?:unknown,
             options?:Omit<CustomEventInit, 'detail'>
         ):boolean {
-            const event = nameOrEvent instanceof Event ?
-                nameOrEvent :
-                new CustomEvent(nameOrEvent, {
-                    bubbles: true,
-                    ...options,
-                    detail,
-                })
-            return host.dispatchEvent(event)
+            if (nameOrEvent instanceof Event) {
+                return host.dispatchEvent(nameOrEvent)
+            }
+            // would run each wildcard handler twice
+            if (nameOrEvent === '*') {
+                throw new Error('microtags: cannot emit "*"')
+            }
+            const event = new CustomEvent(nameOrEvent, {
+                bubbles: true,
+                cancelable: true,
+                ...options,
+                detail,
+            })
+            const ok = host.dispatchEvent(event)
+            // wildcard handlers, after the DOM listeners
+            ;(host as any)._w?.emit(nameOrEvent, event)
+            return ok
         },
 
         effect (fn) {
-            const dispose = effect(fn)
-            cleanups.push(dispose)
+            cleanups.push(effect(fn))
         },
 
         bind<T> (
@@ -74,39 +84,29 @@ export function makeSetupContext<
             control:Element,
             opts?:BindOptions
         ) {
-            const input = control instanceof HTMLInputElement ?
-                control :
-                undefined
-            let prop = 'value'
-            let autoEvent = 'change'
-            if (input?.type === 'checkbox') {
-                prop = 'checked'
-            } else if (input?.type === 'number' ||
-                input?.type === 'range') {
-                prop = 'valueAsNumber'
-                autoEvent = 'input'
-            } else if (input || control instanceof HTMLTextAreaElement) {
-                autoEvent = 'input'
-            }
+            const type = control instanceof HTMLInputElement ?
+                control.type :
+                control instanceof HTMLTextAreaElement
+            const prop = type === 'checkbox' ?
+                'checked' :
+                type === 'number' || type === 'range' ?
+                    'valueAsNumber' :
+                    'value'
+            const autoEvent = type && type !== 'checkbox' ? 'input' : 'change'
 
             const boundProp = opts?.prop ?? prop
             const event = opts ? opts.event : autoEvent
             const el = control as unknown as Record<string, unknown>
 
             if (event) {
-                const handler = () => {
+                ctx.on(control, event, () => {
                     (source as Signal<unknown>).value = el[boundProp]
-                }
-                control.addEventListener(event, handler)
-                cleanups.push(() => {
-                    control.removeEventListener(event, handler)
                 })
             }
 
-            const dispose = effect(() => {
+            cleanups.push(effect(() => {
                 el[boundProp] = read(source)
-            })
-            cleanups.push(dispose)
+            }))
         },
 
         onCleanup (fn) {

@@ -4,6 +4,7 @@
     "module": "ES2022",
     "target": "ES2022",
     "moduleResolution": "Bundler",
+    "customConditions": ["browser"],
     "esModuleInterop": false,
     "ignoreDeprecations": "6.0",
     "lib": ["ES2022", "DOM", "WebWorker", "dom.iterable"],

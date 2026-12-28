@@ -28,6 +28,7 @@ import {
 import { Counter } from '../example-hydration/components/counter.js'
 import { Badge } from '../example-hydration/components/badge.js'
 import { Notice } from '../example-hydration/components/notice.js'
+import { IndexPage } from '../example-hydration/pages/index.js'
 import { NoticePage } from '../example-hydration/pages/notice.js'
 // `microtags/htm` resolves to dist, a second copy of the templater
 import {
@@ -37,6 +38,7 @@ import {
 } from 'microtags/htm'
 import { State } from '../example-hydration/state.js'
 import { libraryButton } from './library-button.js'
+import '../src/wildcard.js'
 
 test('placeholder test', t => {
     t.ok(true, 'test harness is wired')
@@ -694,6 +696,19 @@ test('withContexts: context keys appear in ctx.contexts', t => {
 
 // US-007: setup context (ctx) tests
 
+test('ctx.host: is the element that connected', t => {
+    const seen:HTMLElement[] = []
+    const El = define('test-ctx-host')
+        .withProps(p => ({ index: p.number() }))
+        .withEvents(e => ({ change: e() }))
+        .setup(ctx => { seen.push(ctx.host) })
+    const el = new El()
+    document.body.appendChild(el)
+    t.equal(seen.length, 1, 'setup ran once')
+    t.ok(seen[0] === el, 'ctx.host is the element itself')
+    el.remove()
+})
+
 test('ctx.on: listener is called and auto-removed on disconnect', async t => {
     let clickCount = 0
     const El = factory({
@@ -770,6 +785,125 @@ test('ctx.emit: Event form dispatches as-is; returns false when canceled', t => 
 
     document.body.removeEventListener('boom', onBoom)
     document.body.removeChild(el)
+})
+
+test('ctx.emit: a string-form event is cancelable by default', t => {
+    let send:() => boolean = () => true
+    const El = define('test-emit-cancelable')
+        .setup(ctx => { send = () => ctx.emit('ask') })
+
+    const host = new El()
+    document.body.appendChild(host)
+    t.equal(send(), true, 'returns true when no listener cancels')
+    host.addEventListener('ask', ev => { ev.preventDefault() })
+    t.equal(send(), false, 'returns false after preventDefault')
+    host.remove()
+})
+
+test('ctx.emit: a declared name reaches the host and an ancestor', t => {
+    let send = () => {}
+    const El = define('test-emit-declared')
+        .withEvents(e => ({ change: e<{ index:number }>() }))
+        .setup(ctx => {
+            send = () => { ctx.emit(ctx.events.change, { index: 2 }) }
+        })
+
+    const host = new El()
+    const parent = document.createElement('div')
+    parent.appendChild(host)
+    document.body.appendChild(parent)
+    const heard:[EventTarget | null, CustomEvent][] = []
+    const listen = (ev:Event) => {
+        heard.push([ev.currentTarget, ev as CustomEvent])
+    }
+    host.addEventListener('test-emit-declared:change', listen)
+    parent.addEventListener('test-emit-declared:change', listen)
+    send()
+
+    t.equal(heard.length, 2, 'both listeners ran')
+    t.ok(heard[0]?.[0] === host, 'the host hears it')
+    t.ok(heard[1]?.[0] === parent, 'the ancestor hears it')
+    const ev = heard[0]?.[1]
+    t.ok(ev instanceof CustomEvent, 'it is a CustomEvent')
+    t.equal(ev?.type, 'test-emit-declared:change', 'type is the name')
+    t.deepEqual(ev?.detail, { index: 2 }, 'detail is the value given')
+    parent.remove()
+})
+
+test('ctx.emit: a plain string gets no prefix', t => {
+    let bare = () => {}
+    let declared = () => {}
+    const Bare = define('test-emit-plain')
+        .setup(ctx => { bare = () => { ctx.emit('ping') } })
+    const Declared = define('test-emit-plain-ev')
+        .withEvents(e => ({ ping: e() }))
+        .setup(ctx => { declared = () => { ctx.emit('ping') } })
+
+    const hosts = [new Bare(), new Declared()]
+    const heard:(EventTarget | null)[] = []
+    hosts.forEach(host => {
+        host.addEventListener('ping', ev => { heard.push(ev.target) })
+        document.body.appendChild(host)
+    })
+    bare()
+    t.ok(heard[0] === hosts[0], 'without withEvents')
+    declared()
+    t.ok(heard[1] === hosts[1], 'with withEvents, even for a declared key')
+    t.equal(heard.length, 2, 'one event for each emit')
+    hosts.forEach(host => host.remove())
+})
+
+test('ctx.emit: options override the defaults', t => {
+    let send:(options:EventInit) => boolean = () => false
+    const El = define('test-emit-options')
+        .withEvents(e => ({ close: e() }))
+        .setup(ctx => {
+            send = options => ctx.emit(
+                ctx.events.close,
+                undefined,
+                options
+            )
+        })
+
+    const host = new El()
+    const parent = document.createElement('div')
+    parent.appendChild(host)
+    document.body.appendChild(parent)
+    let onHost = 0
+    let onParent = 0
+    host.addEventListener(El.events.close, ev => {
+        onHost++
+        ev.preventDefault()
+    })
+    parent.addEventListener(El.events.close, () => { onParent++ })
+
+    t.equal(send({ cancelable: false }), true,
+        'preventDefault has no effect with cancelable: false')
+    t.equal(onParent, 1, 'it still bubbles')
+    t.equal(send({ bubbles: false }), false,
+        'it is still cancelable with bubbles: false')
+    t.equal(onHost, 2, 'the host hears both')
+    t.equal(onParent, 1, 'the ancestor does not hear the second')
+    parent.remove()
+})
+
+test('ctx.emit: a pre-built event keeps its own flags', t => {
+    const event = new Event('built')
+    let send:() => boolean = () => false
+    const El = define('test-emit-built')
+        .setup(ctx => { send = () => ctx.emit(event) })
+
+    const host = new El()
+    document.body.appendChild(host)
+    let received:Event | null = null
+    host.addEventListener('built', ev => {
+        received = ev
+        ev.preventDefault()
+    })
+    t.equal(send(), true, 'a non-cancelable event is not canceled')
+    t.ok(received === event, 'the same event object is dispatched')
+    t.equal(event.bubbles, false, 'it does not bubble')
+    host.remove()
 })
 
 test('ctx.bind: updates DOM property reactively, stops after disconnect', async t => {
@@ -859,6 +993,43 @@ test('ctx.bind: getter one-way derives a property from a signal', t => {
     t.equal(span.textContent, '5',
         're-runs when read signal changes')
     document.body.removeChild(el)
+})
+
+test('ctx.bind: range, textarea and select defaults', t => {
+    const El = define('test-ctx-bind-kinds')
+        .setup(({ host, bind }) => {
+            const [range, area, select] = host.children
+            const n = signal(3)
+            const text = signal('a')
+            const choice = signal('y')
+            bind(n, range)
+            bind(text, area)
+            bind(choice, select)
+            return {
+                values: ():unknown[] => [n.value, text.value, choice.value],
+            }
+        })
+    const host = new El()
+    host.innerHTML = '<input type="range" min="0" max="9">' +
+        '<textarea></textarea>' +
+        '<select><option>x</option><option>y</option></select>'
+    document.body.appendChild(host)
+    const [range, area, select] = host.children as unknown as [
+        HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement
+    ]
+    t.deepEqual([range.value, area.value, select.value], ['3', 'a', 'y'],
+        'each control shows its signal')
+
+    range.value = '5'
+    area.value = 'b'
+    select.value = 'x'
+    for (const el of [range, area, select]) {
+        el.dispatchEvent(new Event('change'))
+    }
+    t.deepEqual(host.values(), [3, 'a', 'x'], 'only a select reads `change`')
+    for (const el of [range, area]) el.dispatchEvent(new Event('input'))
+    t.deepEqual(host.values(), [5, 'b', 'x'], 'the others read `input`')
+    host.remove()
 })
 
 test('ctx.bind: number input auto-detects valueAsNumber/input', t => {
@@ -993,6 +1164,396 @@ test('withProps + withRefs + withContexts chain type-checks', t => {
     t.equal(propVal, 5, 'prop correctly typed and resolved')
     t.ok(refEl === btn, 'ref correctly resolved in full chain')
     document.body.removeChild(wrapper)
+})
+
+// Declared events
+
+test('withEvents: the class has a name for each declared key', t => {
+    const El = define('test-ev-class')
+        .withEvents(e => ({
+            change: e<{ index:number }>(),
+            close: e(),
+        }))
+        .setup(() => {})
+
+    t.deepEqual({ ...El.events }, {
+        change: 'test-ev-class:change',
+        close: 'test-ev-class:close',
+    }, 'each key maps to <tag name>:<key>')
+})
+
+test('withEvents: host and ctx share the frozen object of the class', t => {
+    let fromCtx:unknown
+    const El = define('test-ev-same')
+        .withEvents(e => ({ change: e() }))
+        .setup(ctx => { fromCtx = ctx.events })
+
+    const host = new El()
+    document.body.appendChild(host)
+    t.ok(host.events === El.events, 'host.events is the same object')
+    t.ok(fromCtx === El.events, 'ctx.events is the same object')
+    t.ok(Object.isFrozen(El.events), 'it is frozen')
+    host.remove()
+})
+
+test('withEvents: without it, events is an empty frozen object', t => {
+    let fromCtx:unknown
+    const El = define('test-ev-none')
+        .setup(ctx => { fromCtx = ctx.events })
+
+    const host = new El()
+    document.body.appendChild(host)
+    t.deepEqual(Object.keys(El.events), [], 'has no keys')
+    t.ok(Object.isFrozen(El.events), 'it is frozen')
+    t.ok(host.events === El.events, 'host.events is the same object')
+    t.ok(fromCtx === El.events, 'ctx.events is the same object')
+    host.remove()
+})
+
+test('withEvents: a second call replaces the first', t => {
+    const El = define('test-ev-twice')
+        .withEvents(e => ({ first: e(), both: e() }))
+        .withEvents(e => ({ both: e(), second: e() }))
+        .setup(() => {})
+
+    t.deepEqual(Object.keys(El.events), ['both', 'second'],
+        'a key only in the first call is absent')
+})
+
+test('withEvents: a key keeps its case in the name', t => {
+    const El = define('test-ev-case')
+        .withEvents(e => ({ valueChanged: e<number>() }))
+        .setup(() => {})
+
+    t.equal(El.events.valueChanged, 'test-ev-case:valueChanged',
+        'the key is used as written')
+})
+
+test('withEvents: the other links keep the declared events', t => {
+    const El = define('test-ev-links')
+        .withEvents(e => ({ change: e() }))
+        .withProps(p => ({ n: p.number() }))
+        .withRefs(r => ({ items: r.all() }))
+        .withContexts(() => ({}))
+        .formAssociated()
+        .render(() => '')
+        .setup(() => {})
+
+    t.equal(El.events.change, 'test-ev-links:change',
+        'the event is still declared')
+})
+
+// Host on and off
+
+// A component whose `send` API method emits its declared `change`
+const emitter = (tag:string) => define(tag)
+    .withEvents(e => ({ change: e<number>() }))
+    .setup(ctx => ({
+        send: (n:number):boolean => ctx.emit(
+            ctx.events.change, n, { cancelable: true }
+        ),
+    }))
+
+test('host on: the handler gets the declared event', t => {
+    const host = new (emitter('test-on-event'))()
+    const seen:Event[] = []
+    host.on(host.events.change, ev => {
+        seen.push(ev)
+        t.equal(ev.detail, 3, 'detail is the emitted one')
+        t.ok(ev.target === host, 'target is the host')
+    })
+    document.body.appendChild(host)
+    host.send(3)
+    t.equal(seen.length, 1, 'called once')
+    t.equal(seen[0]?.type, 'test-on-event:change', 'with the event')
+    host.remove()
+})
+
+test('host off: the same handler is no longer called', t => {
+    const host = new (emitter('test-off'))()
+    let count = 0
+    const handler = () => { count++ }
+    host.on(host.events.change, handler)
+    document.body.appendChild(host)
+    host.send(1)
+    host.off(host.events.change, handler)
+    host.send(2)
+    t.equal(count, 1, 'called before `off` only')
+    host.remove()
+})
+
+test('host on: options are passed through', t => {
+    const host = new (emitter('test-on-options'))()
+    let once = 0
+    let aborted = 0
+    const ac = new AbortController()
+    host.on(host.events.change, () => { once++ }, { once: true })
+    host.on(host.events.change, () => { aborted++ }, { signal: ac.signal })
+    document.body.appendChild(host)
+    host.send(1)
+    host.send(2)
+    t.equal(once, 1, '`once` runs for the first emit only')
+    t.equal(aborted, 2, 'the signal is not aborted yet')
+    ac.abort()
+    host.send(3)
+    t.equal(aborted, 2, 'an aborted signal removes the listener')
+    host.remove()
+})
+
+test('host off: a capture listener needs a matching option', t => {
+    const host = new (emitter('test-off-capture'))()
+    let count = 0
+    const handler = () => { count++ }
+    host.on(host.events.change, handler, { capture: true })
+    document.body.appendChild(host)
+    host.off(host.events.change, handler)
+    host.send(1)
+    t.equal(count, 1, 'kept by `off` without capture')
+    host.off(host.events.change, handler, { capture: true })
+    host.send(2)
+    t.equal(count, 1, 'removed by `off` with capture')
+    host.remove()
+})
+
+test('host on: a listener object has handleEvent called', t => {
+    const host = new (emitter('test-on-object'))()
+    const listener = {
+        details: [] as number[],
+        handleEvent (ev:CustomEvent<number>) {
+            this.details.push(ev.detail)
+        },
+    }
+    host.on(host.events.change, listener)
+    document.body.appendChild(host)
+    host.send(1)
+    host.off(host.events.change, listener)
+    host.send(2)
+    t.deepEqual(listener.details, [1], 'called on the object until `off`')
+    host.remove()
+})
+
+test('host on: a listener can prevent the default', t => {
+    const host = new (emitter('test-on-prevent'))()
+    document.body.appendChild(host)
+    t.equal(host.send(1), true, 'emit returns true with no listener')
+    host.on(host.events.change, ev => { ev.preventDefault() })
+    t.equal(host.send(2), false, 'emit returns false')
+    host.remove()
+})
+
+test('host on: the listener survives teardown and reconnect', async t => {
+    let teardowns = 0
+    const El = define('test-on-reconnect')
+        .withEvents(e => ({ change: e() }))
+        .setup(ctx => {
+            ctx.onCleanup(() => { teardowns++ })
+            return { send: ():boolean => ctx.emit(ctx.events.change) }
+        })
+    const host = new El()
+    let count = 0
+    host.on(host.events.change, () => { count++ })
+    document.body.appendChild(host)
+    host.remove()
+    await Promise.resolve()
+    t.equal(teardowns, 1, 'the host was torn down')
+    document.body.appendChild(host)
+    host.send()
+    t.equal(count, 1, 'still called, once')
+    host.remove()
+})
+
+test('host on: works on a component with no withEvents', t => {
+    const El = define('test-on-none').setup(() => {})
+    // Only the types refuse an undeclared name
+    const host = new El() as unknown as {
+        on:HTMLElement['addEventListener'];
+        off:HTMLElement['removeEventListener'];
+    } & HTMLElement
+    let count = 0
+    const handler = () => { count++ }
+    host.on('ping', handler)
+    host.dispatchEvent(new CustomEvent('ping'))
+    host.off('ping', handler)
+    host.dispatchEvent(new CustomEvent('ping'))
+    t.equal(count, 1, 'called until `off`')
+})
+
+test('host on: an API member named on shadows it while set up', async t => {
+    const El = define('test-on-shadow').setup(() => ({
+        on: ():string => 'api',
+    }))
+    const host = new El()
+    const inherited = host.on
+    t.equal(typeof inherited, 'function', 'the prototype has a method')
+    document.body.appendChild(host)
+    t.equal(host.on(), 'api', 'the API member while set up')
+    host.remove()
+    await Promise.resolve()
+    t.ok(host.on === inherited, 'the prototype method after teardown')
+})
+
+// Emits whatever `send` is given, and declares `change`
+const wildEmitter = (tag:string) => define(tag)
+    .withEvents(e => ({ change: e() }))
+    .setup(ctx => ({
+        send: (what:string|Event):boolean => typeof what === 'string' ?
+            ctx.emit(what) :
+            ctx.emit(what),
+    }))
+
+test('wildcard: hears each event emitted by name', t => {
+    const host = new (wildEmitter('test-wild'))()
+    const seen:[string, Event][] = []
+    host.on('*', (type, event) => { seen.push([type, event]) })
+    document.body.appendChild(host)
+    host.send(host.events.change)
+    host.send('plain')
+    t.deepEqual(seen.map(([type]) => type), ['test-wild:change', 'plain'],
+        'the declared name, then the undeclared one')
+    t.ok(seen.every(([type, event]) => {
+        return event instanceof CustomEvent && event.type === type
+    }), 'each with the event of that type')
+    host.remove()
+})
+
+test('wildcard: runs after the DOM listeners', t => {
+    const host = new (wildEmitter('test-wild-order'))()
+    const order:string[] = []
+    host.on('*', () => { order.push('wildcard') })
+    host.on(host.events.change, () => { order.push('on') })
+    document.body.appendChild(host)
+    const onBody = () => { order.push('ancestor') }
+    document.body.addEventListener(host.events.change, onBody)
+    host.send(host.events.change)
+    document.body.removeEventListener(host.events.change, onBody)
+    t.deepEqual(order, ['on', 'ancestor', 'wildcard'],
+        'host and ancestor listeners first')
+    host.remove()
+})
+
+test('wildcard: ignores events not emitted by name on this host', t => {
+    const El = wildEmitter('test-wild-scope')
+    const host = new El()
+    const child = new El()
+    const types:string[] = []
+    const heard:string[] = []
+    host.on('*', type => { types.push(type) })
+    document.body.appendChild(host)
+    host.appendChild(child)
+    const listen = (ev:Event) => { heard.push(ev.type) }
+    for (const type of ['built', 'click', 'nested']) {
+        host.addEventListener(type, listen)
+    }
+    host.send(new CustomEvent('built'))
+    host.dispatchEvent(new MouseEvent('click'))
+    child.send('nested')
+    t.deepEqual(heard, ['built', 'click', 'nested'],
+        'a DOM listener on the host hears all three')
+    t.deepEqual(types, [], 'the wildcard handler hears none')
+    host.send('own')
+    t.deepEqual(types, ['own'], 'and still hears its own host')
+    host.remove()
+})
+
+test('wildcard: off removes one handler by identity', t => {
+    const host = new (wildEmitter('test-wild-off'))()
+    let first = 0
+    let second = 0
+    const handler = () => { first++ }
+    host.off('*', handler)
+    host.on('*', handler)
+    host.on('*', () => { second++ })
+    document.body.appendChild(host)
+    host.send('ping')
+    host.off('*', handler)
+    host.send('ping')
+    t.equal(first, 1, 'the removed handler is not called again')
+    t.equal(second, 2, 'the other one is')
+    host.remove()
+})
+
+test('wildcard: handlers survive teardown and reconnect', async t => {
+    let teardowns = 0
+    const El = define('test-wild-reconnect').setup(ctx => {
+        ctx.onCleanup(() => { teardowns++ })
+        return { send: ():boolean => ctx.emit('ping') }
+    })
+    const host = new El()
+    let count = 0
+    host.on('*', () => { count++ })
+    document.body.appendChild(host)
+    host.remove()
+    await Promise.resolve()
+    t.equal(teardowns, 1, 'the host was torn down')
+    document.body.appendChild(host)
+    host.send()
+    t.equal(count, 1, 'still called, once')
+    host.remove()
+})
+
+test('wildcard: handlers are per host', t => {
+    const El = wildEmitter('test-wild-per-host')
+    const [a, b] = [new El(), new El()]
+    const seen:string[] = []
+    a.on('*', () => { seen.push('a') })
+    b.on('*', () => { seen.push('b') })
+    document.body.append(a, b)
+    b.send('ping')
+    t.deepEqual(seen, ['b'], 'only the emitting host\'s handler')
+    a.remove()
+    b.remove()
+})
+
+test('wildcard: an error in a handler comes out of emit', t => {
+    const host = new (wildEmitter('test-wild-throw'))()
+    const err = new Error('from the handler')
+    let later = 0
+    host.on('*', () => { throw err })
+    host.on('*', () => { later++ })
+    document.body.appendChild(host)
+    let caught:unknown
+    try { host.send('ping') } catch (e) { caught = e }
+    t.ok(caught === err, 'emit throws the handler\'s error')
+    t.equal(later, 0, 'the remaining handlers do not run')
+    host.remove()
+})
+
+test('wildcard: emitting the wildcard itself throws', t => {
+    const host = new (wildEmitter('test-wild-literal'))()
+    document.body.appendChild(host)
+    const throws = () => {
+        try { host.send('*') } catch { return true }
+        return false
+    }
+    t.ok(throws(), 'without a wildcard handler')
+    let count = 0
+    host.on('*', () => { count++ })
+    t.ok(throws(), 'with one')
+    t.equal(count, 0, 'which is not called')
+    host.remove()
+})
+
+test('wildcard: on throws until microtags/wildcard is imported', t => {
+    const key = Symbol.for('microtags.wildcard')
+    const g = globalThis as any
+    const saved = g[key]
+    const host = new (wildEmitter('test-wild-unset'))()
+    let message = ''
+    delete g[key]
+    try {
+        host.on('*', () => {})
+    } catch (err) {
+        message = (err as Error).message
+    } finally {
+        g[key] = saved
+    }
+    t.ok(message.includes('microtags/wildcard'), 'and names the subpath')
+    let count = 0
+    host.on('*', () => { count++ })
+    document.body.appendChild(host)
+    host.send('ping')
+    t.equal(count, 1, 'the same host works once it is')
+    host.remove()
 })
 
 // US-009: cross-component context tests
@@ -2047,6 +2608,123 @@ test('mount: on<event> listeners on a plain element and a host', t => {
     t.equal(pings, 1, 'host listener fired')
 })
 
+// Templater: on<key> on a host whose component declared <key>
+
+test('mount: on<key> on a host hears the declared event', t => {
+    const El = define('test-onkey')
+        .withEvents(e => ({ increment: e<number>() }))
+        .render(() => bhtml`<i></i>`)
+        .setup(ctx => {
+            ctx.on(ctx.host, 'click', () => {
+                ctx.emit(ctx.events.increment, 2)
+            })
+        })
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    const heard:unknown[] = []
+    mount(box, bhtml`<${El} onincrement=${
+        (ev:CustomEvent) => { heard.push(ev.detail) }
+    } />`)
+    const host = box.querySelector<HTMLElement>(El.TAG)!
+    host.click()
+    t.deepEqual(heard, [2], 'called for the declared event')
+    host.dispatchEvent(new CustomEvent('increment'))
+    t.equal(heard.length, 1, 'not called for a plain event named <key>')
+    box.remove()
+})
+
+test('mount: on<x> for an undeclared name hears the literal event', t => {
+    const Some = define('test-onkey-other')
+        .withEvents(e => ({ increment: e() }))
+        .render(() => bhtml`<i></i>`)
+        .setup(() => {})
+    const None = define('test-onkey-none')
+        .render(() => bhtml`<i></i>`)
+        .setup(() => {})
+    const box = document.createElement('div')
+    const heard:string[] = []
+    const on = (ev:Event) => { heard.push(ev.type) }
+    mount(box, bhtml`<${Some} onping=${on} /><${None} onincrement=${on} />
+        <button onclick=${on}>x</button>`)
+    box.querySelector(Some.TAG)!.dispatchEvent(new CustomEvent('ping'))
+    box.querySelector(None.TAG)!.dispatchEvent(new CustomEvent('increment'))
+    box.querySelector('button')!.click()
+    t.deepEqual(heard, ['ping', 'increment', 'click'],
+        'other declared events, no declared events, plain element')
+})
+
+test('mount: on<x> on a class with no events static', t => {
+    // as built by a copy of microtags older than `withEvents`
+    const Old = define('test-onkey-old')
+        .render(() => bhtml`<i></i>`)
+        .setup(() => {})
+    delete (Old as { events?:unknown }).events
+    const box = document.createElement('div')
+    let pings = 0
+    mount(box, bhtml`<${Old} onping=${() => { pings++ }} />`)
+    box.querySelector(Old.TAG)!.dispatchEvent(new CustomEvent('ping'))
+    t.equal(pings, 1, 'hears the literal event')
+})
+
+test('mount: on<key> on a host matches the case of the key', t => {
+    const El = define('test-onkey-case')
+        .withEvents(e => ({ valueChanged: e() }))
+        .render(() => bhtml`<i></i>`)
+        .setup(() => {})
+    const box = document.createElement('div')
+    const heard:string[] = []
+    mount(box, bhtml`<${El}
+        onvalueChanged=${() => { heard.push('same case') }}
+        onvaluechanged=${() => { heard.push('lower case') }} />`)
+    const host = box.querySelector(El.TAG)!
+    host.dispatchEvent(new CustomEvent(El.events.valueChanged))
+    t.deepEqual(heard, ['same case'], 'only the same case is the key')
+    host.dispatchEvent(new CustomEvent('valuechanged'))
+    t.deepEqual(heard, ['same case', 'lower case'],
+        'the lower-cased prop hears the literal event')
+})
+
+test('mount: an inherited name is not a declared event', t => {
+    const El = define('test-onkey-inherited')
+        .withEvents(e => ({ increment: e() }))
+        .render(() => bhtml`<i></i>`)
+        .setup(() => {})
+    const box = document.createElement('div')
+    let calls = 0
+    mount(box, bhtml`<${El} onconstructor=${() => { calls++ }} />`)
+    box.querySelector(El.TAG)!.dispatchEvent(new CustomEvent('constructor'))
+    t.equal(calls, 1, 'hears the literal event')
+})
+
+test('region: on<key> on a kept host fires once per emit', t => {
+    const El = define('test-onkey-region')
+        .withEvents(e => ({ increment: e() }))
+        .withProps(p => ({ label: p.string() }))
+        .render(() => bhtml`<i></i>`)
+        .setup(ctx => {
+            ctx.on(ctx.host, 'click', () => {
+                ctx.emit(ctx.events.increment)
+            })
+        })
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    const label = signal('one')
+    const heard:string[] = []
+    mount(box, bhtml`<div>${() => {
+        const now = label.value
+        return bhtml`<${El} label=${now}
+            onincrement=${() => { heard.push(now) }} />`
+    }}</div>`)
+    const host = box.querySelector<HTMLElement>(El.TAG)!
+    label.value = 'two'
+    t.equal(box.querySelector(El.TAG), host, 'host is kept')
+    host.click()
+    t.deepEqual(heard, ['two'], 'only the new handler, once')
+    host.click()
+    t.deepEqual(heard, ['two', 'two'], 'and once for the next emit')
+    box.remove()
+})
+
 test('mount: dispose stops updates and listeners, keeps the DOM', t => {
     const box = document.createElement('div')
     const v = signal('a')
@@ -2487,6 +3165,25 @@ test('adopt: a bound attribute and a listener work', t => {
     btn.click()
     t.equal(clicks, 1, 'listener is attached')
     t.equal(box.querySelector('button'), btn, 'button is the same node')
+    box.remove()
+})
+
+test('adopt: on<key> on a host hears the declared event', t => {
+    const El = define('test-adopt-onkey')
+        .withEvents(e => ({ increment: e() }))
+        .render(() => bhtml`<i></i>`)
+        .setup(ctx => {
+            ctx.on(ctx.host, 'click', () => {
+                ctx.emit(ctx.events.increment)
+            })
+        })
+    const box = adoptBox('<test-adopt-onkey><i></i></test-adopt-onkey>')
+    const host = box.querySelector<HTMLElement>(El.TAG)!
+    let calls = 0
+    mount(box, bhtml`<${El} onincrement=${() => { calls++ }} />`)
+    t.equal(box.querySelector(El.TAG), host, 'host is the same node')
+    host.click()
+    t.equal(calls, 1, 'listener is attached')
     box.remove()
 })
 
@@ -2947,8 +3644,12 @@ test('example Counter: count prop drives the badge; buttons emit', t => {
     bindProp(host, 'count', count)
 
     const events:string[] = []
-    host.addEventListener('increment', () => events.push('increment'))
-    host.addEventListener('decrement', () => events.push('decrement'))
+    const { increment, decrement } = Counter.events
+    host.addEventListener(increment, () => events.push('increment'))
+    host.addEventListener(decrement, () => events.push('decrement'))
+    // the bare names are not emitted
+    host.addEventListener('increment', () => events.push('bare'))
+    host.addEventListener('decrement', () => events.push('bare'))
     ;(box.querySelector('[data-ref="inc"]') as HTMLElement).click()
     ;(box.querySelector('[data-ref="dec"]') as HTMLElement).click()
     t.deepEqual(events, ['increment', 'decrement'], 'buttons emit events')
@@ -2983,10 +3684,29 @@ test('example Notice: dismiss emits and does not remove the host', t => {
     const dispose = mount(box, bhtml`<${Notice} message="hi" />`)
     const host = box.querySelector(Notice.TAG)!
     let dismissed = 0
-    host.addEventListener('dismiss', () => { dismissed++ })
+    host.addEventListener(Notice.events.dismiss, () => { dismissed++ })
     ;(host.querySelector('button') as HTMLElement).click()
     t.equal(dismissed, 1, 'dispatches one dismiss event')
     t.ok(host.isConnected, 'host is still connected')
+    dispose()
+    box.remove()
+})
+
+test('example index page: counter buttons change the count in state', t => {
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    const state = State({ route: '/', count: 3 })
+    const dispose = pageMount(box, IndexPage(state))
+    const host = box.querySelector(Counter.TAG)!
+    const click = (name:string) => {
+        (host.querySelector(`[data-ref="${name}"]`) as HTMLElement).click()
+    }
+
+    click('inc')
+    t.equal(state.count.value, 4, 'onincrement is called once')
+    click('dec')
+    click('dec')
+    t.equal(state.count.value, 2, 'ondecrement is called once per click')
     dispose()
     box.remove()
 })
@@ -4726,27 +5446,27 @@ test('reflect: a value set before connect shows once connected', t => {
 test('reflect: the absent value removes the attribute', t => {
     const El = define('test-reflect-absent')
         .withProps(p => ({
-            on: p.boolean(),
+            flag: p.boolean(),
             n: p.number(),
             s: p.string(),
             b: (raw:string|null) => raw,
-        }), { reflect: ['on', 'n', 's', 'b'] })
+        }), { reflect: ['flag', 'n', 's', 'b'] })
         .setup(() => {})
     const host = document.createElement(El.TAG) as InstanceType<typeof El>
     document.body.appendChild(host)
-    host.on = true
+    host.flag = true
     host.n = 3
     host.s = 'a'
     host.b = ''
-    t.equal(host.getAttribute('on'), '', 'true is an empty attribute')
+    t.equal(host.getAttribute('flag'), '', 'true is an empty attribute')
     t.equal(host.getAttribute('b'), '', 'bare coercer empty string')
     t.equal(host.getAttribute('n'), '3')
     t.equal(host.getAttribute('s'), 'a')
-    host.on = false
+    host.flag = false
     host.n = NaN
     host.s = ''
     host.b = null
-    t.equal(host.hasAttribute('on'), false, 'false removes')
+    t.equal(host.hasAttribute('flag'), false, 'false removes')
     t.equal(host.hasAttribute('n'), false, 'NaN removes')
     t.equal(host.hasAttribute('s'), false, 'empty string removes')
     t.equal(host.hasAttribute('b'), false, 'null removes')

@@ -16,6 +16,10 @@ export * from '../context.js'
 export * from '../render.js'
 export * from '../htm.browser.js'
 
+// For its side effect: `host.on('*')` works with no extra import. Last
+// because that order compresses best.
+import '../wildcard.js'
+
 // Named imports, not the namespace, so unused library code is dropped.
 export const { signal, computed, effect, batch, untracked } = signals({
     signal: alienSignal,

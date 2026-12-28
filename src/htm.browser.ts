@@ -194,7 +194,8 @@ const _htm = htm.bind(h)
  * Tagged template for HTML. In the browser it returns a description
  * of nodes for `mount`, which binds the reactive parts: a signal or
  * function in a hole updates the DOM when what it reads changes, and an
- * `on*` prop holding a function becomes an event listener. Strings
+ * `on*` prop holding a function becomes an event listener (on a host,
+ * `on<key>` listens for the event the component declared as `key`). Strings
  * are inserted as text; use `raw` for trusted HTML.
  *
  * ```ts
@@ -268,8 +269,7 @@ function _setAttr (
     else el.setAttribute(k, s)
 }
 
-function _listen (el:Element, k:string, fn:unknown, offs:Off[]):void {
-    const type = k.slice(2)
+function _listen (el:Element, type:string, fn:unknown, offs:Off[]):void {
     const handler = fn as EventListener
     el.addEventListener(type, handler)
     offs.push(() => el.removeEventListener(type, handler))
@@ -330,7 +330,7 @@ function _bindEl (
 ):void {
     for (const [k, v] of Object.entries(p ?? {})) {
         if (_isEvent(k, v)) {
-            _listen(el, k, v, offs)
+            _listen(el, k.slice(2), v, offs)
         } else if (!_ATTR.test(k)) {
             continue
         } else if (_live(v)) {
@@ -356,7 +356,13 @@ function _bindHost (
     const declared = new Set(type.props as readonly string[])
     for (const [k, v] of Object.entries(p ?? {})) {
         if (_isEvent(k, v)) {
-            _listen(host, k, v, offs)
+            // own keys only: the name may come from data, and an
+            // inherited key is not a declared event; a class built by
+            // an older copy of microtags has no `events`
+            const x = k.slice(2)
+            _listen(host, Object.hasOwn(type.events || {}, x) ?
+                (type.events as Record<string, string>)[x] :
+                x, v, offs)
         } else if (declared.has(k)) {
             // a signal makes the prop read through to it, and so does
             // a thunk, handed over in a signal's shape
