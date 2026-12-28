@@ -18,12 +18,12 @@ This package adds some provisions for serverside rendering.
 
 | Entry | Size (min + brotli) |
 |-------|---------------------|
-| `microtags` | <!-- size -->4.96 KB<!-- /size --> |
+| `microtags` | <!-- size -->5.04 KB<!-- /size --> |
 | `microtags/htm` | <!-- size:htm -->2.05 KB<!-- /size:htm --> |
 | `microtags/wildcard` | <!-- size:wildcard -->0.24 KB<!-- /size:wildcard --> |
 | `microtags/preact` | <!-- size:preact -->0.92 KB<!-- /size:preact --> |
-| `microtags/bundle` (everything) | <!-- size:bundle -->9.38 KB<!-- /size:bundle --> |
-| `microtags/bundle/preact` (everything) | <!-- size:bundle-preact -->9.44 KB<!-- /size:bundle-preact --> |
+| `microtags/bundle` (everything) | <!-- size:bundle -->9.63 KB<!-- /size:bundle --> |
+| `microtags/bundle/preact` (everything) | <!-- size:bundle-preact -->9.70 KB<!-- /size:bundle-preact --> |
 
 <details><summary><h2>Contents</h2></summary>
 

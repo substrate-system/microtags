@@ -161,7 +161,7 @@
     "toc": "markdown-toc --maxdepth 5 -i README.md",
     "toc:hydration": "markdown-toc --maxdepth 3 -i example-hydration/README.md",
     "preversion": "npm run lint",
-    "version": "npm run toc && npm run toc:hydration && npm run inject-size && git add CHANGELOG.md README.md",
+    "version": "npm run build && npm run toc && npm run toc:hydration && npm run inject-size && git add CHANGELOG.md README.md",
     "postversion": "git push --follow-tags && npm publish",
     "prepublishOnly": "npm run build",
     "test:hydration": "npm run build:hydration && npx esbuild ./test/hydration.ts --bundle --format=esm --platform=node --packages=external --loader:.css=empty | node --input-type=module && npx esbuild ./test/hydration-listen.ts --bundle --format=esm --platform=node --packages=external | node --input-type=module",

@@ -76,6 +76,8 @@ its size limit, so prefer the shortest equivalent code there.
 README's size table is filled by `scripts/inject-size.ts` (run by the
 `version` script): each `MARKERS` row is keyed on a `.size-limit.js`
 `name` and needs its `<!-- size:x -->` markers in README, or it throws.
+It measures whatever is in `dist/`, so the `version` script builds
+first; run by hand, it needs a fresh `npm run build`.
 
 The `MicrotagElementClass` type is parameterized by `Props`, `RefDefs`,
 `Api` and `Events`. Changing its signature requires updating all call
