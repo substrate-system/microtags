@@ -43,7 +43,10 @@ interface VNode {
     c:unknown[]
 }
 
-// Brands markup across package copies, where `instanceof` fails.
+// Brands markup across package copies, where `instanceof` fails: `true`
+// on markup. The same key holds 1 on a node description that `h` made.
+// Data from JSON or a structured clone cannot carry a symbol key, so any
+// other object is text. One key is smaller than two.
 const _M = Symbol.for('microtags.markup')
 
 /**
@@ -81,18 +84,26 @@ function _isMarkup (c:unknown):c is Markup {
     return c != null && (c as Record<symbol, unknown>)[_M] === true
 }
 
+// Check this before reading `t`, `p` or `c` of a child value. Never call
+// it with null or undefined.
+function _isVNode (c:unknown):c is VNode {
+    return !!(c as Record<symbol, unknown>)[_M]
+}
+
 function _isMicrotag (t:unknown):t is Comp {
     return typeof t === 'function' && 'TAG' in t && 'props' in t
 }
 
+// Such a prop is a listener. Any other value under an `on` name is
+// skipped by `_ATTR`, so data cannot write an event handler.
 function _isEvent (k:string, v:unknown):boolean {
-    return k.startsWith('on') && typeof v === 'function'
+    return /^on/i.test(k) && typeof v === 'function'
 }
 
 // A key that is not a valid attribute name, e.g. from a spread of user
 // data, is skipped so it cannot break out of a tag or make
-// `setAttribute` throw.
-const _ATTR = /^[a-z_:][-\w:.]*$/i
+// `setAttribute` throw. So is a name that starts with `on`.
+const _ATTR = /^(?!on)[a-z_:][-\w:.]*$/i
 
 // A signal, or a function (a thunk), is reactive.
 function _live (v:unknown):boolean {
@@ -114,45 +125,55 @@ function _renderLink (type:Comp):Comp['render'] {
     return type.render
 }
 
-// Split a component's props into declared props and extra attributes.
-// Signals and functions are read once.
-function _compArgs (type:Comp, props:Record<string, unknown> | null) {
+// Render a host to HTML: declared props go to the render static as props,
+// the rest as extra attributes. Signals and functions are read once. With
+// `mark`, non-empty children are marked as a range, as on the server, so
+// that they can be bound.
+function _render (
+    type:Comp,
+    p:Record<string, unknown> | null,
+    kids:unknown[],
+    mark?:boolean
+):string {
+    const inner = _str(kids, mark)
     const declared = new Set(type.props as readonly string[])
     const compProps:Record<string, unknown> = {}
     const attrs:Record<string, string> = {}
-    for (const [k, v] of Object.entries(props ?? {})) {
+    for (const [k, v] of Object.entries(p ?? {})) {
         if (declared.has(k)) {
             compProps[k] = _read(v)
-        } else if (!_isEvent(k, v) && _ATTR.test(k)) {
+        } else if (_ATTR.test(k)) {
             const r = _read(v)
             if (r === true) attrs[k] = ''
             else if (r !== false && r != null) attrs[k] = String(r)
         }
     }
-    return { compProps, attrs }
+    return _renderLink(type)(compProps as any, {
+        children: mark && kids.length > 0 ?
+            `<!--[c-->${inner}<!--]-->` :
+            inner,
+        attrs: Object.keys(attrs).length > 0 ? attrs : undefined,
+    })
 }
 
-function _str (c:unknown):string {
+// With `mark`, regions and the children of each host in `c` are marked, as
+// on the server. `String(m)` leaves markers out.
+function _str (c:unknown, mark?:boolean):string {
     if (c == null || c === false) return ''
-    if (Array.isArray(c)) return c.map(_str).join('')
-    if (_isMarkup(c)) return String(c)
-    if (_live(c)) return _str(_read(c))
-    if (typeof c !== 'object' || !('t' in c)) {
-        return _escHtml(String(c))
+    if (Array.isArray(c)) return c.map(x => _str(x, mark)).join('')
+    if (_isMarkup(c)) return c._n ? _str(c._n, mark) : String(c)
+    if (_live(c)) {
+        c = _str(_read(c), mark)
+        return mark ? `<!--[-->${c}<!--]-->` : c as string
     }
-    const { t, p, c: kids } = c as VNode
-    const inner = _str(kids)
-    if (_isMicrotag(t)) {
-        const { compProps, attrs } = _compArgs(t, p)
-        return _renderLink(t)(compProps as any, {
-            children: inner,
-            attrs: Object.keys(attrs).length > 0 ? attrs : undefined,
-        })
-    }
+    if (!_isVNode(c)) return _escHtml(String(c))
+    const { t, p, c: kids } = c
+    if (_isMicrotag(t)) return _render(t, p, kids, mark)
+    const inner = _str(kids, mark)
     if (typeof t !== 'string') return inner
     let a = ''
     for (const [k, v] of Object.entries(p ?? {})) {
-        if (_isEvent(k, v) || !_ATTR.test(k)) continue
+        if (!_ATTR.test(k)) continue
         const r = _read(v)
         if (r === true) a += ` ${k}`
         else if (r !== false && r != null) {
@@ -185,7 +206,7 @@ export function h (
             `swallows what follows it. Write it as <${type} />.`
         )
     }
-    return new Markup({ t: type, p: props, c: children })
+    return new Markup({ [_M]: 1, t: type, p: props, c: children } as VNode)
 }
 
 const _htm = htm.bind(h)
@@ -217,16 +238,33 @@ export function html (
 
 // Mounting
 
-type Off = () => void
+// A cleanup. It may return a second step, for after the next morph.
+type Off = () => Off | void
 
-// Run DOM work untracked, so hosts connected by it set up their own
-// effects outside any region.
-function _dom (fn:() => void):void {
-    untracked(fn)
+// Run the first step of each cleanup, and return the second steps as one.
+// Each of those runs even if one throws, as a host's effect may; the first
+// error is thrown at the end.
+function _off (offs:Off[]):Off {
+    const late = offs.splice(0).map(off => off())
+    return () => {
+        const errs:unknown[] = []
+        for (const off of late) {
+            try { off?.() } catch (err) { errs.push(err) }
+        }
+        if (errs.length) throw errs[0]
+    }
 }
 
-// The last value each control property was bound to, per element.
+// Per element: the last value each control property was bound to, or on
+// a host, a token for the last binding of each prop.
 const _bound = new WeakMap<Element, Record<string, unknown>>()
+
+const _rec = (el:Element):Record<string, unknown> => {
+    // no prototype: an inherited `checked` is not a bound value
+    const rec = _bound.get(el) ?? Object.create(null)
+    _bound.set(el, rec)
+    return rec
+}
 
 // `value`, `checked` and `selected` on form controls are DOM
 // properties, written only when the bound value changed, so a
@@ -246,9 +284,7 @@ function _setAttr (
     if (_ctl(el, k)) {
         const o = el as unknown as Record<string, unknown>
         const x = k !== 'value' ? !!v : String(v ?? '')
-        // no prototype: an inherited `checked` is not a bound value
-        const rec = _bound.get(el) ?? Object.create(null)
-        _bound.set(el, rec)
+        const rec = _rec(el)
         // adopting: compare with what the server wrote (`defaultValue`
         // and so on; a select has none), so a value the visitor typed
         // before hydration stays when the server value matches
@@ -289,11 +325,9 @@ function _items (c:unknown, out:unknown[] = []):unknown[] {
         // a region, like a function
         out.push(() => c.value)
     } else if (
-        typeof c === 'object' && !(c instanceof Node) && 'p' in c &&
-        typeof (c as VNode).t !== 'string' &&
-        !_isMicrotag((c as VNode).t)
+        _isVNode(c) && typeof c.t !== 'string' && !_isMicrotag(c.t)
     ) {
-        _items((c as VNode).c, out)
+        _items(c.c, out)
     } else {
         out.push(c)
     }
@@ -306,10 +340,10 @@ function _items (c:unknown, out:unknown[] = []):unknown[] {
 function _create (c:unknown, offs:Off[]):Node[] {
     if (c instanceof Node) return [c]
     if (typeof c === 'function') return _region(c as () => unknown, offs)
-    if (typeof c !== 'object' || c === null || !('t' in c)) {
+    if (!_isVNode(c)) {
         return [Document.prototype.createTextNode.call(document, String(c))]
     }
-    const { t, p, c: kids } = c as VNode
+    const { t, p, c: kids } = c
     if (_isMicrotag(t)) return [_createHost(t, p, kids, offs)]
     const el = Document.prototype.createElement.call(document, t as string)
     // children first: a select's value needs its options
@@ -346,16 +380,23 @@ function _bindEl (
     }
 }
 
+// Bind a host's props and listeners, then its caller's children: the
+// marked range in its markup, if its render function kept them.
 function _bindHost (
     host:Element,
     type:Comp,
     p:Record<string, unknown> | null,
+    kids:unknown[],
     offs:Off[],
     adopt?:boolean
 ):void {
     const declared = new Set(type.props as readonly string[])
     for (const [k, v] of Object.entries(p ?? {})) {
-        if (_isEvent(k, v)) {
+        // like `_isEvent`, but a declared prop such as `OnAir` stays a prop
+        if (
+            (declared.has(k) ? /^on/ : /^on/i).test(k) &&
+            typeof v === 'function'
+        ) {
             // own keys only: the name may come from data, and an
             // inherited key is not a declared event; a class built by
             // an older copy of microtags has no `events`
@@ -370,10 +411,38 @@ function _bindHost (
                 typeof v === 'function' ?
                     thunkSignal(v as () => unknown) :
                     v
+            if (_live(v)) {
+                // Unbind in the second step, unless a later binding has
+                // replaced this one: a region that keeps the host has
+                // bound it again by then, so the host's effects never
+                // see the prop unbound.
+                const rec = _rec(host)
+                const id = rec[k] = {}
+                offs.push(() => () => {
+                    // untracked: a region's effect may be running
+                    if (rec[k] === id) {
+                        untracked(() => {
+                            // the accessor, which a Host API may shadow
+                            let v
+                            // a thunk may throw once its data is gone
+                            try {
+                                v = Reflect.get(
+                                    host.constructor.prototype, k, host
+                                )
+                            } catch {}
+                            Reflect.set(
+                                host.constructor.prototype, k, v, host
+                            )
+                        })
+                    }
+                })
+            }
         } else if (k === 'key') {
             _setAttr(host, k, _read(v), adopt)
         }
     }
+    const r = _range(host)
+    if (r) (adopt ? _adopt : _morph)(r[0].parentNode!, ...r, kids, offs)
 }
 
 function _createHost (
@@ -382,19 +451,15 @@ function _createHost (
     kids:unknown[],
     offs:Off[]
 ):Element {
-    const { compProps, attrs } = _compArgs(type, p)
-    const inner = _str(kids)
     let host!:Element
     // A kept component's render static needs the support module.
     register()
-    _dom(() => {
-        const out = _renderLink(type)(compProps as any, {
-            children: kids.length > 0 ? `<!--[c-->${inner}<!--]-->` : inner,
-            attrs: Object.keys(attrs).length > 0 ? attrs : undefined,
-        })
-        host = parse(String(out)).firstElementChild!
+    // untracked, here and in `_morph`, so hosts connected by DOM work set
+    // up their own effects outside any region
+    untracked(() => {
+        host = parse(_render(type, p, kids, true)).firstElementChild!
     })
-    _bindHost(host, type, p, offs)
+    _bindHost(host, type, p, kids, offs)
     return host
 }
 
@@ -411,26 +476,28 @@ function _region (
         Document.prototype.createComment,
         document
     )
-    let own:Off[] = []
+    const own:Off[] = []
     let adopt = !!at
     const frag = Document.prototype.createDocumentFragment.call(document)
     if (!at) frag.append(start, end)
     effect(() => {
         const v = fn()
-        for (const off of own) off()
-        own = []
-        if (adopt) _adopt(start.parentNode!, start, end, v, own)
-        else _morph(start.parentNode!, start, end, v, own)
-        adopt = false
+        const late = _off(own)
+        try {
+            (adopt ? _adopt : _morph)(start.parentNode!, start, end, v, own)
+        } finally {
+            adopt = false
+            late()
+        }
     })
-    offs.push(() => { for (const off of own) off() })
+    offs.push(() => _off(own))
     return Array.from(frag.childNodes)
 }
 
 function _key (x:unknown):string | null {
     if (x instanceof Element) return x.getAttribute('key')
-    if (typeof x === 'object' && x !== null && 'p' in x) {
-        const k = (x as VNode).p?.key
+    if (_isVNode(x)) {
+        const k = x.p?.key
         return k == null ? null : String(_read(k))
     }
     return null
@@ -468,23 +535,24 @@ function _range (host:Element):[Node, Node] | null {
 // Patch an old node toward a new item, or return null if it cannot be.
 function _patch (old:Node, item:unknown, offs:Off[]):Node | null {
     if (typeof item === 'function' || item instanceof Node) return null
-    if (typeof item !== 'object' || item === null || !('t' in item)) {
+    if (!_isVNode(item)) {
         if (old.nodeType !== Node.TEXT_NODE) return null
         const s = String(item)
         if (old.textContent !== s) old.textContent = s
         return old
     }
-    const v = item as VNode
-    if (!(old instanceof Element) || old.localName !== _tag(v)) return null
+    const v = item
+    // parsed svg may hold a mixed-case tag, such as `clipPath`
+    if (
+        !(old instanceof Element) ||
+        old.localName.toLowerCase() !== _tag(v)
+    ) return null
     if (_isMicrotag(v.t)) {
-        _bindHost(old, v.t, v.p, offs)
-        const r = _range(old)
-        if (r) _morph(r[0].parentNode!, r[0], r[1], v.c, offs)
+        _bindHost(old, v.t, v.p, v.c, offs)
         return old
     }
-    const next = new Set(Object.keys(v.p ?? {}))
-    for (const a of Array.from(old.attributes)) {
-        if (!next.has(a.name)) old.removeAttribute(a.name)
+    for (const a of old.getAttributeNames()) {
+        if (!Object.hasOwn(v.p ?? {}, a)) old.removeAttribute(a)
     }
     _morph(old, null, null, v.c, offs)
     _bindEl(old, v.p, offs)
@@ -523,10 +591,8 @@ function _morph (
     const seen = new Set<string>()
     for (const item of _items(value)) {
         const k = _key(item)
-        if (k !== null) {
-            if (seen.has(k)) throw new Error('duplicate key ' + k)
-            seen.add(k)
-        }
+        if (seen.has(k!)) throw new Error('duplicate key ' + k)
+        if (k !== null) seen.add(k)
         const cand = k !== null ? keyed.get(k) : unkeyed[u]
         const kept = cand && !used.has(cand) ?
             _patch(cand, item, offs) :
@@ -540,7 +606,7 @@ function _morph (
         }
     }
 
-    _dom(() => {
+    untracked(() => {
         for (const n of old) {
             if (!used.has(n)) (n as ChildNode).remove()
         }
@@ -629,14 +695,14 @@ function _adopt (
             n = close.nextSibling
             continue
         }
-        if (typeof item !== 'object' || item === null || !('t' in item)) {
+        if (!_isVNode(item)) {
             if (n && n !== end && n.nodeType === Node.TEXT_NODE) {
                 n = n.nextSibling
             }
             continue
         }
         n = _skip(n, end)
-        const v = item as VNode
+        const v = item
         const tag = _tag(v)
         if (!(n instanceof Element) || n.localName !== tag) {
             console.warn(
@@ -659,9 +725,7 @@ function _adopt (
         }
         const el = n as Element
         if (_isMicrotag(v.t)) {
-            _bindHost(el, v.t, v.p, offs, true)
-            const r = _range(el)
-            if (r) _adopt(r[0].parentNode!, r[0], r[1], v.c, offs)
+            _bindHost(el, v.t, v.p, v.c, offs, true)
         } else {
             _bindEl(el, v.p, offs, true)
             _adopt(el, null, null, v.c, offs)
@@ -675,7 +739,8 @@ const _mounted = new WeakSet<Element>()
 /**
  * Turn markup into DOM inside `container`, binding signals and
  * listeners. Returns a function that stops the bindings and removes
- * the listeners, leaving the DOM in place.
+ * the listeners, leaving the DOM in place. A component prop bound to a
+ * signal is unbound and keeps its last value.
  */
 export function mount (container:Element, markup:Markup):() => void {
     if (_mounted.has(container)) {
@@ -684,12 +749,12 @@ export function mount (container:Element, markup:Markup):() => void {
     _mounted.add(container)
     const offs:Off[] = []
     const stop = effectScope(() => {
-        if (container.firstChild) _adopt(container, null, null, markup, offs)
-        else _morph(container, null, null, markup, offs)
+        (container.firstChild ? _adopt : _morph)(
+            container, null, null, markup, offs
+        )
     })
     return () => {
         stop()
-        for (const off of offs) off()
-        offs.length = 0
+        _off(offs)()
     }
 }

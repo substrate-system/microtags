@@ -78,9 +78,12 @@ upper-case `tagName`, which the browser templater relied on.
   XML document those two keep the case. Core therefore looks for a
   prop's attribute under its declared name, which is how XML markup of
   the page holds it, and then in lower case, which is how `parse`
-  leaves it. The templater lower-cases the names it writes to HTML
-  elements, and leaves those of adopted SVG elements, such as `viewBox`,
-  as they are.
+  leaves it. The browser reports a later change only for a name that
+  `observedAttributes` lists exactly, so core observes both names of
+  every attribute-backed prop and resolves a change to the declared
+  prop, without regard to case. The templater lower-cases the names it
+  writes to HTML elements, and leaves those of adopted SVG elements,
+  such as `viewBox`, as they are.
 
 ## Alternatives considered
 
@@ -153,6 +156,19 @@ works against ADR-004.
 
   The limits of `microtags`, `microtags/generic` and
   `microtags/bundle/preact` are raised to 5 kB, 3.55 kB and 9.45 kB.
+- Cost of observing both names (2026-12-30), measured from the commit
+  before it:
+
+  | Entry | Before | After |
+  |-------|--------|-------|
+  | `microtags` | 5040 B | 5033 B |
+  | `microtags/generic` | 3593 B | 3593 B |
+  | `microtags/htm (browser)` | 5571 B | 5571 B |
+  | `microtags/bundle` | 9632 B | 9639 B |
+  | `microtags/bundle/preact` | 9700 B | 9671 B |
+
+  The builder's separate list of prop names was dropped in the same
+  change, which pays for it. No limit is raised.
 
 ## Consequences
 

@@ -28,6 +28,16 @@ Default label vocabulary. See `docs/agents/triage-labels.md`.
 ### Domain docs
 
 Single-context layout. See `docs/agents/domain.md`.
+
+### Dependencies
+
+`package-lock.json` is committed, and CI and the Pages build run
+`npm ci`. Install a fresh worktree with
+`npm ci --prefer-offline --no-audit --no-fund`: `npm install` may
+rewrite the lockfile. Update a dependency on purpose only: update it,
+commit the lockfile with that change, and expect bundle sizes and
+renderer behaviour to move with it.
+
 ### Builder and serialization
 
 `ComponentBuilder` in `src/builders.ts` records prop metadata (kind
@@ -59,9 +69,14 @@ coercer identity, so the support module never compares coercers. When
 adding a coercer type to the prop DSL, add its kind in `withProps` and
 a matching branch in `_serialize` in `src/render-support.ts`, and
 verify the round-trip in `test/ssr.ts`.
+`_serialize` returns `null` for "no attribute". `null` is a value only
+for the `json` kind, so that branch must stay before the null check. The
+order of the branches moves the no-build bundles by up to 60 B: measure
+them all before reordering.
 
 `renderHost` skips extra (non-prop) attrs whose names fail `_attrName`
-(the HTML attribute name grammar), since they may come from data.
+(the HTML attribute name grammar, less names that start with `on`), since
+they may come from data.
 Declared prop names are not checked. `renderParts` walks own keys only
 when it serializes declared props: a `for...in` there would read an
 enumerable key on `Object.prototype` as a prop, and throw or write it on
@@ -155,19 +170,26 @@ If a limit is then exceeded, try an equivalent spelling of the types.
 
 SSR tests (`npm run test:ssr`) run under Node with no DOM. Browser
 tests (`npm test`) require `npm run typecheck` to pass first. Both
-suites must stay green: `npm run gate` runs them with every other
-check, in cost order. Build runs before typecheck there because
-`test/types.ts` resolves `microtags` to `dist/`. Playwright is not in
-the gate. tapout serves on a fixed port (8123) shared with other
-worktrees and with other repos that use tapout, so two browser runs at
-once fail with `EADDRINUSE`; wait for the port to free and retry rather
-than killing the other run. A fuzz run elsewhere can hold the port for
-hours. To iterate meanwhile, copy tapout's `dist` and `package.json`
-into an ignored directory of the checkout, change `PORT` in the copy's
-`dist/index.js` and pipe the test bundle to its `cli.js`. To run the
-gate's steps in parallel, build first, keep the three browser suites in
-one sequence, and keep `test:hydration` and `test:hydration-dev` in
-another, since both rewrite `dist/build.js`.
+suites must stay green: `npm run gate` runs them with the other checks,
+in cost order. It leaves out `test:e2e`, `test:importmap` and
+`test:env-faults`, so run those by hand after a change they cover; CI
+runs the last two. `example-hydration/README.md` lists the gate's steps:
+change it with the `gate` script. Build runs before typecheck there
+because `test/types.ts` resolves `microtags` to `dist/`. tapout serves
+on a fixed port (8123) shared with other worktrees and with other repos
+that use tapout, so two browser runs at once fail with `EADDRINUSE`;
+wait for the port to free and retry rather than killing the other run. A
+fuzz run elsewhere can hold the port for hours. To iterate meanwhile,
+copy tapout's `dist` and `package.json` into an ignored directory of the
+checkout, change `PORT` in the copy's `dist/index.js` and pipe the test
+bundle to its `cli.js`. One copy per port lets several browser runs go
+at once. ESLint does not skip `.bundles/`, so delete a copy there before
+`npm run lint`. To check a mutant, read the `# tests` count as well as the
+exit code: a run can stop part way and exit 1 before it reaches the case
+you mean to check. To run the gate's steps in parallel, build
+first, keep the three tapout suites in one sequence, and keep
+`test:hydration` and `test:hydration-dev` in another, since both rewrite
+`dist/build.js`.
 tapzero's `t.throws` returns a Promise, so a sync test asserting a
 throw should use `try`/`catch` and `t.ok`.
 
@@ -178,6 +200,28 @@ imports to `signals()`: for a namespace import esbuild adds a helper that
 walks inherited keys and throws on a polluted page, `/inherited-keys`
 included, before microtags runs. Keep effect callbacks
 braced: alien-signals calls a truthy return value as a cleanup.
+
+### Scripts that run a bundle (`test/scripts.ts`)
+
+A package.json script that bundles a program and runs it with `node` has
+one form: `esbuild <entry> ... --outfile=.bundles/<script>.cjs && node
+.bundles/<script>.cjs`, with `.mjs` for an ESM bundle. Never pipe esbuild
+into `node`: when the bundle fails, `node` runs an empty program and the
+script exits 0. `set -o pipefail` is no fix, since npm runs scripts with
+`sh`. Keep `node <file>` last, because npm appends the arguments after
+`--` there. Give each bundle its own file, so that two scripts can run at
+once. `.bundles/` is ignored by git and is inside the checkout so that
+external packages resolve; do not write these bundles to `dist/`, which
+`build` empties. A pipe into `tapout` is fine: it exits 1 on no code.
+
+`npm run test:scripts` enforces this, and runs in the gate directly after
+lint. It finds each esbuild command whose output `node` runs, in the pipe
+form or the file form, runs that step alone with an entry that does not
+exist, and expects a non-zero exit. It needs no `dist/`. It runs each step
+in an empty directory under `.bundles/`, beside a stale bundle that exits
+0, so a form that runs `node` after a failed build fails too. It
+recognises commands that start with `esbuild`, `npx esbuild` or `node`:
+teach `findSteps` any other spelling before using it.
 
 ### Signal shape (`src/brand.ts`, `src/reactivity.ts`, ADR-013)
 
@@ -271,9 +315,19 @@ double-escaped. `Markup` is not a string: callers that need HTML (e.g.
 `string | Markup`; the static `render` still returns a string.
 `builders.ts` imports `Markup` as a type only, so core stays htm-free.
 
-On the server, a signal or function in a hole is read once; in child position its output is wrapped in
-`<!--[-->`/`<!--]-->` and plain strings it returns are escaped there,
-since they never passed through `html`. Non-empty component children
+On the server, `_flatten` escapes each child that is not markup, at every
+depth of array nesting (ADR-021). `htm` hands static template text to its
+`h` as plain strings, so `html` binds `htm` to an internal function that
+wraps top-level strings as markup (`_static`) and then calls `h`. Do not
+export that function, and never apply `_static` to a nested value: the
+public `h` escapes every string. A template with no enclosing element
+gets its values back from `htm` with no call to `h`: one hole returns the
+value itself, and more parts return a new array that may hold static text.
+`html` tells the two arrays apart by identity with the hole values.
+
+On the server, a signal or function in a hole is read once; in child
+position its output is wrapped in `<!--[-->`/`<!--]-->`. Non-empty
+component children
 are wrapped in `<!--[c-->`/`<!--]-->` (a distinct opener, so a region
 in the component's own render is not taken for them) before `render`
 sees them; the browser's `_createHost` wraps them the same way, and
@@ -281,25 +335,54 @@ sees them; the browser's `_createHost` wraps them the same way, and
 `on*` props are dropped. Static pages must stay byte-identical, which
 `test/ssr.ts` asserts with exact strings.
 
+In the browser, an object in child position is a node description only
+when `h` made it (ADR-021). `h` sets `[_M]: 1` on it, under the same
+registry symbol that brands markup with `true`, so `_isMarkup` must keep
+comparing with `=== true`. `_str`, `_items`, `_create`, `_key`, `_patch`
+and `_adopt` ask `_isVNode` before they read `t`, `p` or `c`, and treat
+any other object as text. A new place that reads a node description must
+ask it too; never test for a key such as `'t' in c`, since data can hold
+one. `_isVNode` throws for `null` and `undefined`, which `_items` and
+`_str` drop first.
+
 Attribute names are checked against `_ATTR` (letter, `_` or `:`, then
-letters, digits, `-`, `_`, `:`, `.`); invalid ones are skipped silently,
-never thrown, since they come from spreads of user data. The regex is
-duplicated in `src/htm.ts` and `src/htm.browser.ts` (separate entries)
-and must stay identical. Any new path that writes an attribute in
+letters, digits, `-`, `_`, `:`, `.`, and no `on` at the start, in any
+letter case); invalid ones are skipped silently,
+never thrown, since they come from spreads of user data. The regex
+has four copies, which must stay identical: `_ATTR` in `src/htm.ts`,
+`src/htm.browser.ts` and `src/util.ts`, and `_attrName` in
+`src/render-support.ts`. `toAttributes` in `src/util.ts` also has its own
+copy of the escape, since that entry must import nothing; its tests are
+in `test/ssr.ts`. Any new path that writes an attribute in
 either templater needs the same guard; in the browser, guard before an
 effect is created, not inside `_setAttr`.
+The `on` part of the rule (ADR-021) means such a name only ever binds a
+listener, for a function value. In the browser, `_bindEl` and `_bindHost`
+bind those; a path that only writes attributes needs `_ATTR` alone. Check the
+name before reading the value, or a listener is called as a thunk.
+Declared props skip the rule: test `declared.has(k)` first. On a host a
+declared name counts as a listener only with a lower-case `on`, so a thunk
+still binds a prop named `OnAir`.
+The server `h` throws for a string tag name that fails `_TAG` (an ASCII
+letter, then no whitespace, `/` or `>`). `html` calls `h` for static tags
+too, so the check must keep passing every valid tag. The browser has no
+copy of the rule: `createElement` throws there, by a slightly looser rule
+(it accepts a leading `_`, `:` or non-ASCII character).
 Both templaters' `h` throw when a tag in `VOID` has any child
 (including whitespace text), since `htm` would otherwise nest the rest
 of the template inside it. The two `VOID` sets must stay identical.
 tapzero's `t.throws` returns a promise: make the test `async` and
 `await` it, or the assertion lands after the test ends.
-`test/parity.ts` is the server/browser attribute contract: a table of
+`test/parity.ts` is the server/browser contract for attributes and
+children: a table of
 `(input, expected HTML)` cases run against the server `html` by
 `test/ssr.ts` and against the browser `html` by `test/index.ts`, which
 also compares the two (server markers removed with `stripMarkers`).
 Attribute holes are unwrapped from `_Escaped` (in `_val`) and escaped
 once; non-prop host attributes follow the browser's boolean rules.
-Add a case there when changing how either templater writes attributes.
+Add a case there when changing how either templater writes attributes or
+children. Keep static text in a case free of entities, which the browser
+shows literally.
 
 `build-cjs` ends with `scripts/own-keys.ts`, which rewrites esbuild's
 `__export` helper in `dist/**/*.cjs` to walk own keys (ADR-019). If an
@@ -330,8 +413,8 @@ Never inline entry source in package.json scripts.
 `microtags/min/alien` and `microtags/min/preact` (`build:min`) are
 minified builds of `src/signals/*.ts` alone; their types are
 `dist/signals/*.d.ts`. Neither may inline a signals library. `npm run
-test:importmap` (needs `dist/` and Playwright's chromium; not in the
-gate) loads each bundle on its own page and runs `checks.js` on both.
+test:importmap` (needs `dist/` and Playwright's chromium; in CI, not in
+the gate) loads each bundle on its own page and runs `checks.js` on both.
 Only those checks exercise an entry's own `signals()` wiring (the
 suites build from `src/index.ts`), so they cover the whole returned API,
 `batch`, `untracked` and effect ownership included. `npm run generic
@@ -370,10 +453,19 @@ a page must behave differently from the plain page. Each fixture script
 records its cases with `check` from `cases.ts` and calls `finish()`
 last. An error from a host's `connectedCallback` reaches no caller, so
 read it from a window `error` listener. It needs `dist/` and Playwright's
-chromium, and is not in the gate: run it by hand after `npm run build`.
+chromium. The gate runs it after the build, directly before `npm test`,
+and CI runs it too. Run by hand, it needs a fresh `npm run build`.
 `npm run test:env -- <path without the slash>` runs the baseline and
-the named pages only. If esbuild fails in the pipe, `node` runs nothing
-and exits 0, so look for the TAP output.
+the named pages only.
+
+In a case about attribute names, a host in the page's own markup keeps
+its declared case on an XHTML page only, so make that host the case's
+root: a root's own attributes are not in the snapshot. A rendered host is
+in the snapshot and holds the name in lower case on every page, so change
+its attribute under that name. To check mutants of core at once, give
+each a copy of the checkout under `.bundles/` with `node_modules`
+symlinked, build and run `test:env` there (it takes a free port), and
+delete the copies before `npm run lint`.
 
 To add a page, add an entry to `PAGES`. An uncaught error,
 `console.error` or `securitypolicyviolation` event fails the page unless
@@ -411,11 +503,12 @@ later test; in `test/ssr.ts` remove it in a `finally`.
 reason, while `/expected` and `/condition` must pass. The condition line
 is covered by `/fault-condition` (false) and `/condition` (true). Run it
 after changing `run.ts`, and add a fault for each new way a page can
-fail.
+fail. CI runs it, but the gate does not.
 
 Every browser suite, `npm test` included, needs the chromium build of
-the installed Playwright. There is no lockfile, so a fresh install can
-bring a newer Playwright and fail with "Executable doesn't exist": run
+the installed Playwright. The lockfile fixes that version, so the build
+changes only with a lockfile change that moves Playwright. A run then
+fails with "Executable doesn't exist": run
 `npx playwright install chromium` in the checkout that fails, since
 another one may hold a Playwright that wants an older build. To keep the
 browser inside a worktree instead, set `PLAYWRIGHT_BROWSERS_PATH=0` for
@@ -425,6 +518,10 @@ it.
 
 ### Browser templater (`src/htm.browser.ts`)
 
+A child value is an element only with the mark that `h` sets: see
+`_isVNode` under "HTML templater". The tests of markup from another copy
+load `dist/`, so rebuild after changing the mark or they fail.
+
 Selected for `microtags/htm` by the `browser` export condition (listed
 first in `exports["./htm"]`). It is built by the same scripts as
 `src/htm.ts` and has its own `.size-limit.js` entry. Its
@@ -433,6 +530,18 @@ first in `exports["./htm"]`). It is built by the same scripts as
 render functions work in the browser. `mount` creates nodes inside an
 `effectScope`; creating a host calls its static `render` and parses the
 result with `document.importNode`, which upgrades it synchronously.
+`_bindHost` then binds the host's props and its children range, for a
+created, patched or adopted host alike: `_morph` on the range, or `_adopt`
+when adopting. The range's bindings go in the `offs` list the host was
+created with, which is the creating mount's or region's. The host is
+still in the detached fragment then, and its setup has not run.
+`_str` takes a `mark` argument that only host creation sets: it marks the
+children of nested hosts, which have no range to bind otherwise, and the
+regions, so that a render function gets the server's `children` string. A
+new branch in `_str` must pass `mark` on and write what `_flatten` in
+`src/htm.ts` writes. `String(m)` never sets it. The morph
+patches nodes the HTML parser made, so a mixed-case svg tag (`clipPath`)
+is compared in lower case, or it is replaced by an HTML element.
 `RenderFn` accepts both `Markup` types. The example's Vite config
 splits the import with a `resolveId` plugin keyed on `ssr`, and aliases
 `microtags` with an exact-match regex so it does not swallow
@@ -443,7 +552,7 @@ Regions (`_region`) and `mount` share one `_morph`: the range between
 two `<!--[-->`/`<!--]-->` comments is morphed toward the new value.
 Nested effects (attribute bindings, inner regions) are children of the
 region effect and are re-created on each run, so a kept node is
-re-bound by `_patch`. DOM inserts run untracked (`_dom`) so a host's
+re-bound by `_patch`. DOM inserts run in `untracked` so a host's
 setup effects never become region children. Kept nodes move with
 `moveBefore` where available; the factory's empty
 `connectedMoveCallback` stops that from re-running setup.
@@ -452,6 +561,33 @@ inside a try that falls back to `insertBefore`. Tests shadow it on the
 parent instance with `Object.defineProperty`. A repeated `key` among a
 region's new items throws naming the key, so `mount` or the signal
 write that triggered the morph throws.
+
+A cleanup in an `offs` list (`Off`) has two steps: it runs, and may return
+a function to run later. `_off` runs the first steps and returns the
+second ones as one function. A region runs the first steps of its previous
+run before it morphs and the second steps after, also when the morph
+throws; dispose runs both. A listener is removed in the first step. A
+bound host prop is released in the second, because a region's re-run must
+not unbind the props of a host it keeps: an unbind before the morph would
+re-run the host's effects. An outer region passes the second steps of its
+inner regions on, so a new list of cleanups must go through `_off` too.
+
+The record of bound props is `_rec(host)`: a fresh token per prop for each
+binding, never the signal itself, since a kept host is often given the
+same signal again. A release unbinds only if its token is still there. A
+new path that binds a host's prop must go through that code in
+`_bindHost`. The release reads and writes through the accessor on the
+host's prototype, since a Host API may shadow the prop with a getter only.
+It runs untracked, or the region would subscribe to the signal, and it
+catches a throwing read: a thunk may read data that is gone, which is
+often why the host was dropped. The host's effects run once more as it is
+released, so a test must count effect runs from after the dispose. An
+effect may throw there: `_off` runs every second step and then throws the
+first error. Keep that a loop, since a recursive form overflows on a long
+list. Do not import `batch` in the templater: it writes no signal, so its
+size entry holds none of alien-signals' flush code, and a batch adds 150 B.
+Test releases with an inner or `p.prop()` prop as well: one backed by an
+attribute hides a wrong intermediate value.
 
 `mount` over a non-empty container calls `_adopt` instead of `_morph`:
 it walks markup items against existing nodes, skipping whitespace text
@@ -505,11 +641,15 @@ with an adopted region, not only a top-level `mount`.
 
 Attribute names have the same trap: `parse` lower-cases them, but
 `getAttribute` and `setAttribute` keep case in an XML document. In core
-go through `attrName` (`src/factory.ts`) to reach a prop's attribute; in
-the templater `_setAttr` lower-cases names for HTML elements only, since
-an adopted SVG element's names (`viewBox`) are case-sensitive.
-Adoption parses `raw()` values, so it needs the Trusted Types policy;
-nothing else in hydration may call `parse`.
+go through `attrName` (`src/factory.ts`) to reach a prop's attribute.
+`observedAttributes` lists the declared and the lower-case name of each
+attribute-backed prop, since the browser compares names exactly.
+`attributeChangedCallback` gets either one: resolve it to the declared
+name before any lookup, and remove an inner prop's attribute under the
+name it was given. In the templater `_setAttr` lower-cases names for HTML
+elements only, since an adopted SVG element's names (`viewBox`) are
+case-sensitive. Adoption parses `raw()` values, so it needs the Trusted
+Types policy; nothing else in hydration may call `parse`.
 
 Compare tags by `localName` with a lower-case name (`_tag`, `_ctl`),
 never by `tagName`: an XML document does not upper-case `tagName`, so on
@@ -524,12 +664,20 @@ tsconfig. Type annotations use `import type TypeScript from 'typescript'`
 and reference the `TypeScript` namespace, while runtime calls use the
 `ts` variable.
 
-The build script for this entry is `build-node` in package.json, which
+The build script for this entry is `build:node` in package.json, which
 targets `--platform=node` separately from the browser entries. It must
 stay in the `build` script's chain.
 
-Tests run via `npm run test:build` using the same esbuild-pipe-to-node
-pattern as `test:ssr`.
+The ESM half of `build:node` passes a banner that defines `require` with
+`createRequire(import.meta.url)`, in all three Node entries (`build`,
+`esbuild`, `vite`). A Node ES module has no `require`, and esbuild's
+stand-in for it throws "Dynamic require" on load. The source must keep
+its `require('typescript')` call: the banner serves that call, and the
+"peer dependency" message depends on the `MODULE_NOT_FOUND` error it
+throws.
+
+Tests run via `npm run test:build`, in the form every such script has
+(see "Scripts that run a bundle").
 
 ### Plugin entries (`src/esbuild.ts`, `src/vite.ts`)
 
@@ -538,9 +686,10 @@ from `src/build.ts` on matching files. The esbuild plugin uses
 `onLoad` to read and transform files; the vite plugin uses the
 `transform` hook. Both forward transform warnings to the bundler.
 
-Adding a new plugin entry requires updating `build-node` in
+Adding a new plugin entry requires updating `build:node` in
 package.json (add the source file to both ESM and CJS esbuild
-commands) and adding an `exports` entry in package.json.
+commands), adding an `exports` entry in package.json, and adding it to
+the smoke test in `test/bundles.ts`.
 
 Tests run via `npm run test:plugins`. Test fixtures live in
 `test/fixtures/`. The vite plugin skips modules whose
@@ -550,27 +699,46 @@ builds name output after the entry, ignoring `lib.fileName`.
 `npm test` typechecks against `dist/`, so run `npm run build` first in
 a fresh worktree. Vite lib builds output `.js` (not `.mjs`) with
 `formats: ['es']`.
+A chain is a define chain only when its root identifier resolves to the
+top-level import. `isLocal` walks the enclosing scopes, innermost first,
+with no type checker, and a local binding of the same name (the alias,
+when there is one) wins: parameters, `var`, `let` and `const`, function
+and class declarations, the own name of a function or class expression,
+and catch bindings, destructured ones included. A binding counts for its
+whole scope, also above its declaration. A `var` belongs to the enclosing
+function, everything else to its block; a function declaration too, since
+modules are strict code. A new path that asks "is this a define chain"
+must go through `isDefineCall`, which does this check. In `test/build.ts`,
+add a scope case to `LOCAL_DEFINES` or `IMPORTED_DEFINES`.
+
 When `transform` keeps any define-chain render link it appends
-`import 'microtags/render-support'` (after cascade, skipped if the
-source already imports it), so line numbers never shift. Any config
+`import 'microtags/render-support'`, so line numbers never shift. It
+decides from its own output, after cascade: a kept link must still be
+there, and any import of that module left there is enough, unless it is
+type-only, since bundlers erase that. Any config
 that aliases `microtags` to source must alias that subpath too (the
-example's Vite config does). The transform only sees `define` from bare
-`microtags`, so a `microtags/generic` component gets no such import: a
-client-only render of one (e.g. `toPreact` `render`) needs it by hand.
-The browser suite cannot catch a missing one, since `test/index.ts`
-imports the server templater, which registers render support. To check what a bundle contains, use
+example's Vite config does). The transform recognises `define` from both
+`microtags` and `microtags/generic`, and a kept link from either gets the
+import. The browser suite cannot catch a missing one, since
+`test/index.ts` imports the server templater, which registers render
+support. To check what a bundle contains, use
 esbuild's `metafile.inputs` with an `onResolve` plugin mapping the
 package to `src/` (see `test/plugins.ts`), not minified names.
-Scripts outside the bundlers must load `dist/esbuild.cjs`: plain Node
-ESM cannot `require('typescript')` from `dist/esbuild.js`.
 The `cascade` option in `transform` iterates to a fixed point --
 `cascadeRemove` re-parses the output on each pass and removes
 declarations/imports whose identifiers have zero references.
 `collectReferences` distinguishes declaration sites from usage sites
 by checking `parent` node kind. Side-effect imports (no `importClause`)
-and exported declarations are always preserved. When trimming a single
-specifier from a named import, the comma handling must account for
-both leading and trailing comma positions.
+and exported declarations are always preserved. An import declaration is
+removed only when every binding it declares is dead: default, named and
+namespace. A live default beside dead named or namespace bindings loses
+only those, along with the comma after the default, so that what is left
+parses. An import with only a default or only a namespace binding is
+left, used or not. The spans one cascade pass removes must not
+overlap, since each is cut by its offset in the same text. Dead names at
+the end of a named import are therefore one span. Test the compact form
+(`{live, a, b}`) as well: a space before `}` can hide an overlap. Add
+such a case to `TRIMMED_IMPORTS` in `test/build.ts`.
 ### Example hydration folder (`example-hydration/`)
 
 Components import from `microtags` and `microtags/htm` (not relative
@@ -581,7 +749,7 @@ these to `src/` for development. The SSR entry (`ssr.ts`) runs under
 plain esbuild `--bundle`, which resolves `microtags` via package.json
 exports without the alias. That command passes `--loader:.css=empty`
 so component-level `import './x.css'` side-effect imports are no-ops
-under Node; without it esbuild refuses to bundle CSS to stdout.
+under Node; without it esbuild also writes a stylesheet nothing reads.
 
 That config imports the plugin from `../dist/vite.js` (the pre-built
 Node entry with `--packages=external`) instead of `./src/vite.js`,
@@ -629,10 +797,11 @@ go in `state.ts` and `serialize`. `test/hydration.ts` checks that each
 response equals a source render of its own payload. Paths outside the
 prefix get `NOT_FOUND_ROUTE`; `/index.html` maps to route `/`. `test/hydration.ts`
 imports `pages/` from source, so its esbuild command needs
-`--loader:.css=empty`; without it the pipe prints a build error and the
-suite silently runs zero tests. `client/index.ts` runs on every route, so it must null-check
-any element that only one route renders. `ssr:hydration` pipes into
-`node -` so a trailing route arg (`-- /list`) reaches the program.
+`--loader:.css=empty`, or it also writes the components' CSS as a file
+beside the bundle. `client/index.ts` runs on every route, so it must null-check
+any element that only one route renders. `ssr:hydration` ends
+with `node <file>`, so a trailing route arg (`-- /list`) reaches the
+program.
 
 The `html` templater hands components the original string for declared
 props (`_Escaped._raw`), so a prop value is escaped once, by the
@@ -656,7 +825,7 @@ scaffold relative to its own built location (`../client/...`), exits
 non-zero if missing, and registers `serveStatic` on the app *after*
 `createApp`, so page routes win and misses reach the 404 scaffold.
 `test/hydration.ts` imports the built `app.js` at runtime; the tests
-run as ESM (`--format=esm | node --input-type=module`) because CJS
+run as ESM (`--format=esm`, written to a `.mjs` file) because CJS
 interop breaks the externalized deps. `test/hydration-listen.ts` spawns
 the built listener with `PORT=0` and reads the URL from stdout. ESLint
 lints `example-hydration/build/` if it exists; delete it before
@@ -738,8 +907,8 @@ dependency is pinned exactly; bump it deliberately.
 `preact-render-to-string` 6.8.3 and later drop every vnode prop whose
 name starts with `on`, whatever its value, so a declared prop named
 `on*` is missing from `toPreact` SSR output. Fixtures must not name
-props `on*`. The repo has no lockfile, so a fresh install can pick up
-such a renderer change.
+props `on*`. The lockfile fixes the renderer's version, so such a change
+arrives only with a lockfile change: run `npm run test:preact-ssr` on it.
 
 `src/preact.browser.ts` is selected by the `browser` condition (listed
 first in `exports["./preact"]`). It passes declared props and
@@ -785,6 +954,11 @@ the whole entry list: compare two commits by running each one's own
 files, each first found in a control (else "stale"). Entries are read
 with their split chunks (render support's code lives in a chunk, not
 `dist/render-support.js`); a new `dist` entry belongs in its lists.
+It also smoke-tests the Node entries: a child process loads each one by
+its package name, through `import` and through `require`, and calls its
+export. Add a new Node entry to `BUILD_TOOLS` and `TOOL_USES` there. The
+`BUILD_TOOLS` entries are left out of the inherited-key check, since
+TypeScript's own CommonJS file throws beside an inherited key.
 
 ### CLI entry (`src/cli.ts`)
 
@@ -804,7 +978,8 @@ tests.
 
 `npm run test:e2e` runs Playwright (chromium only) against the
 production listener: `webServer` runs `build:hydration` then
-`serve:hydration` with `PORT=8899`. It is not part of `npm test`.
+`serve:hydration` with `PORT=8899`. It is not part of `npm test`, the
+gate or CI.
 Browsers are a one-time install: `npx playwright install chromium`.
 `test/` is in the root typecheck, so specs must not use Node globals
 (the config file sits outside `include` and may). Output dirs
@@ -823,7 +998,10 @@ Each declared prop gets an accessor on the element prototype. Setup's
 `ctx.props.<name>` is a wrapper that reads a bound external signal when
 one is assigned, else the host's own signal. Only a branded signal
 (`isSignal`) assigned to the accessor is bound; anything else,
-functions included, is stored as the value. While bound, attribute
+functions included, is stored as the value. The accessor writes the prop's
+own signal (`_own`) before it clears the binding: effects follow the own
+signal only while nothing is bound, so in the other order they run with its
+older value first. While bound, attribute
 changes are ignored and writing `.value` on the setup prop signal throws
 (the component must emit an event instead); unbound props stay
 writable. Properties set before upgrade are own properties that shadow
@@ -837,7 +1015,12 @@ source)` (in `factory.ts`) rather than a cast. Its prop key is
 in `test/types.ts` import it from `'microtags'` and need a rebuilt
 `dist/`. Do not confuse it with `ctx.bind` (DOM property binding).
 Small core exports minify shorter as `export const f = () => {}` than
-as `function f () {}`.
+as `function f () {}`. In a module that core shares with another entry,
+such as `src/util.ts`, write a function that core does not use in that
+form too. With `--keep-names`, esbuild follows a declaration with a
+`__name(f, "f")` call, which it cannot see is pure once the module is a
+split chunk, so the unused function ships in `microtags`. For an arrow
+function it marks the call pure.
 
 ### Reflected and inner props (`src/builders.ts`, `src/factory.ts`, ADR-015)
 
@@ -878,11 +1061,15 @@ get `adoptedCallback` twice. An empty host takes the same path. Tests are the
 `npm run build` before `npm test` typechecks. Each core addition moves
 four size entries (`microtags`, `generic`, both bundles). Brotli sizes
 of the bundles swing by tens of bytes when equivalent statements are
-reordered, and with the installed signals version (no lockfile), so
+reordered, and when a lockfile change moves the signals version, so
 measure the base commit in the same install and try equivalent orders
-before raising a limit. Look for longer forms in existing core code as
-well: they can pay for an addition. To compare many forms quickly, use
-esbuild's JavaScript API with `write: false`: the `build-esm` options,
+before raising a limit. To tell a real saving from such a swing, also
+compare the changed module's own minified brotli size. Look for longer
+forms in existing core code as well: they can pay for an addition. To compare many forms quickly, use
+esbuild's JavaScript API with `write: false`, and check first that the
+script reproduces size-limit's number for the current code. For a no-build
+bundle, build it minified, then bundle that output again as below. For
+core: the `build-esm` options,
 then a second, minified bundle of `index.js`. Prefix that with
 `"use strict";`, take its brotli size at quality 11 and subtract 16: it
 equals size-limit's number. Leave out the `tsc` step, which does not

@@ -21,15 +21,17 @@ function _escAttr (s:string):string {
 }
 
 // HTML attribute name grammar: a letter, `_` or `:`, then letters,
-// digits, `-`, `_`, `:` or `.`. Extra attrs may come from data.
-const _attrName = /^[a-z_:][-\w:.]*$/i
+// digits, `-`, `_`, `:` or `.`. Extra attrs may come from data, so a
+// name that starts with `on`, an event handler, does not match either.
+const _attrName = /^(?!on)[a-z_:][-\w:.]*$/i
 
 // The kind is decided by core, so no coercer is compared here and any
-// copy of this module serves any copy of core.
+// copy of this module serves any copy of core. For `json`, null is a
+// value, and `stringify` gives undefined for what JSON cannot hold.
 function _serialize (m:PropMeta, v:unknown):string | null {
-    if (m.kind === 'prop-only' || v == null) return null
     if (m.kind === 'boolean') return v === true ? '' : null
-    if (m.kind === 'json') return JSON.stringify(v)
+    if (m.kind === 'json') return JSON.stringify(v) ?? null
+    if (m.kind === 'prop-only' || v == null) return null
     return String(v)
 }
 

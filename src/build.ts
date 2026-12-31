@@ -180,7 +180,7 @@ export function transform (
         result = cascadeRemove(result, filename)
     }
 
-    if (strippedBindings.size > 0) {
+    if (keptLink || strippedBindings.size > 0) {
         const resultSf = ts.createSourceFile(
             filename ?? 'input.ts',
             result,
@@ -190,13 +190,19 @@ export function transform (
         findStrippedStaticCalls(
             resultSf, strippedBindings, warnings, filename
         )
-    }
 
-    // A kept render link needs the server render support module at
-    // runtime (ADR-009). Appended so no existing line moves; imports
-    // are hoisted, so its position does not matter.
-    if (keptLink && !importsSupport(sf)) {
-        result += `\nimport '${SUPPORT}'\n`
+        // A kept render link needs the server render support module at
+        // runtime (ADR-009). Both checks read the output, since cascade may
+        // have removed the link or the source's own import. Appended so no
+        // existing line moves; imports are hoisted, so its position does
+        // not matter.
+        if (
+            keptLink &&
+            hasRenderLink(resultSf, defineAliases) &&
+            !importsSupport(resultSf)
+        ) {
+            result += `\nimport '${SUPPORT}'\n`
+        }
     }
 
     return { code: result, warnings }
@@ -209,12 +215,41 @@ const SUPPORT = 'microtags/render-support'
 // engine differs (ADR-013).
 const DEFINE_SOURCES = new Set(['microtags', 'microtags/generic'])
 
+// Whether any define chain at or below `node` has a render link.
+function hasRenderLink (
+    node:TypeScript.Node,
+    aliases:Set<string>
+):boolean {
+    if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'render'
+    ) {
+        const root = findChainRoot(node.expression.expression)
+        if (root && isDefineCall(root, aliases)) return true
+    }
+    return !!ts.forEachChild(node, child => hasRenderLink(child, aliases))
+}
+
+// Whether the module loads render support itself. A type-only import
+// does not count, since it is erased.
 function importsSupport (sf:TypeScript.SourceFile):boolean {
     return sf.statements.some(node =>
         ts.isImportDeclaration(node) &&
         ts.isStringLiteral(node.moduleSpecifier) &&
-        node.moduleSpecifier.text === SUPPORT
+        node.moduleSpecifier.text === SUPPORT &&
+        !isTypeOnly(node.importClause)
     )
+}
+
+function isTypeOnly (
+    clause:TypeScript.ImportClause|undefined
+):boolean {
+    if (!clause) return false
+    if (clause.isTypeOnly) return true
+    const nb = clause.namedBindings
+    return !clause.name && !!nb && ts.isNamedImports(nb) &&
+        nb.elements.every(el => el.isTypeOnly)
 }
 
 function findDefineAliases (
@@ -269,7 +304,117 @@ function isDefineCall (
     aliases:Set<string>
 ):boolean {
     return ts.isIdentifier(node.expression) &&
-        aliases.has(node.expression.text)
+        aliases.has(node.expression.text) &&
+        !isLocal(node.expression)
+}
+
+// Whether a scope between the identifier and the module declares its
+// name. The module scope needs no check: a module cannot import a name
+// and declare it at the top level too.
+function isLocal (id:TypeScript.Identifier):boolean {
+    let from:TypeScript.Node = id
+    while (!ts.isSourceFile(from.parent)) {
+        const scope:TypeScript.Node = from.parent
+        if (scopeDeclares(scope, from, id.text)) return true
+        from = scope
+    }
+    return false
+}
+
+// Whether `scope` itself declares `name` for code in its child `from`.
+function scopeDeclares (
+    scope:TypeScript.Node,
+    from:TypeScript.Node,
+    name:string
+):boolean {
+    if (ts.isFunctionLike(scope)) {
+        // A computed method name is outside the function's own scope.
+        return from !== scope.name && (
+            scope.parameters.some(p => binds(p.name, name)) ||
+            (
+                ts.isFunctionExpression(scope) &&
+                scope.name?.text === name
+            )
+        )
+    }
+    if (ts.isClassExpression(scope)) return scope.name?.text === name
+    if (ts.isCatchClause(scope)) {
+        const caught = scope.variableDeclaration
+        return !!caught && binds(caught.name, name)
+    }
+    if (
+        ts.isForStatement(scope) ||
+        ts.isForInStatement(scope) ||
+        ts.isForOfStatement(scope)
+    ) {
+        return listBinds(scope.initializer, name)
+    }
+    if (ts.isCaseBlock(scope)) {
+        return scope.clauses.some(clause =>
+            statementsDeclare(clause.statements, name)
+        )
+    }
+    if (ts.isBlock(scope) || ts.isModuleBlock(scope)) {
+        return statementsDeclare(scope.statements, name) ||
+            (isVarScope(scope) && hasVar(scope, name))
+    }
+    return false
+}
+
+// Whether one of these statements declares `name` in their own block. A
+// module is strict code, so a function declaration is block-scoped.
+function statementsDeclare (
+    statements:readonly TypeScript.Statement[],
+    name:string
+):boolean {
+    return statements.some(node =>
+        ts.isVariableStatement(node) ?
+            listBinds(node.declarationList, name) :
+            (
+                ts.isFunctionDeclaration(node) ||
+                ts.isClassDeclaration(node)
+            ) && node.name?.text === name
+    )
+}
+
+function listBinds (
+    node:TypeScript.Node|undefined,
+    name:string
+):boolean {
+    return !!node && ts.isVariableDeclarationList(node) &&
+        node.declarations.some(d => binds(d.name, name))
+}
+
+// Whether a block is where the `var`s inside it are hoisted to.
+function isVarScope (node:TypeScript.Node):boolean {
+    return ts.isModuleBlock(node) || (
+        ts.isBlock(node) && (
+            ts.isFunctionLike(node.parent) ||
+            ts.isClassStaticBlockDeclaration(node.parent)
+        )
+    )
+}
+
+// Whether a `var` at any depth below `node` binds `name`, not counting
+// those that belong to a nested function.
+function hasVar (node:TypeScript.Node, name:string):boolean {
+    return !!ts.forEachChild(node, child => {
+        if (isVarScope(child)) return false
+        const isVar = ts.isVariableDeclarationList(child) &&
+            !(child.flags & ts.NodeFlags.BlockScoped)
+        return (isVar && listBinds(child, name)) || hasVar(child, name)
+    })
+}
+
+// Whether a binding name, destructured or not, binds `name`.
+function binds (
+    binding:TypeScript.BindingName,
+    name:string
+):boolean {
+    if (ts.isIdentifier(binding)) return binding.text === name
+    return binding.elements.some(el =>
+        ts.isBindingElement(el) && binds(el.name, name)
+    )
 }
 
 function getDefineLiteralTag (
@@ -366,50 +511,23 @@ function cascadeRemove (
                 const nb = node.importClause.namedBindings
                 if (!nb) return
                 if (!ts.isNamedImports(nb)) {
-                    const name = node.importClause.name
+                    // An import with only a namespace binding is left.
                     if (
-                        name &&
-                        !refs.has(name.text)
+                        node.importClause.name &&
+                        !refs.has(nb.name.text)
                     ) {
-                        removeSpans.push({
-                            start: node.getStart(),
-                            end: node.getEnd(),
-                        })
+                        removeSpans.push(deadImportSpan(node, refs))
                     }
                     return
                 }
-                const dead:TypeScript.ImportSpecifier[] = []
-                const live:TypeScript.ImportSpecifier[] = []
-                for (const el of nb.elements) {
-                    if (refs.has(el.name.text)) {
-                        live.push(el)
-                    } else {
-                        dead.push(el)
-                    }
-                }
-                if (dead.length === 0) return
-                if (live.length === 0) {
-                    removeSpans.push({
-                        start: node.getStart(),
-                        end: node.getEnd(),
-                    })
-                } else {
-                    for (const d of dead) {
-                        let start = d.getStart()
-                        let end = d.getEnd()
-                        const text = result
-                        const after = text.slice(end)
-                        const before = text.slice(0, start)
-                        if (/^\s*,/.test(after)) {
-                            end += after.match(
-                                /^\s*,/
-                            )![0].length
-                        } else if (/,\s*$/.test(before)) {
-                            start = before.lastIndexOf(',')
-                        }
-                        removeSpans.push({ start, end })
-                    }
-                }
+                const isLive = (el:TypeScript.ImportSpecifier) =>
+                    refs.has(el.name.text)
+                if (nb.elements.every(isLive)) return
+                removeSpans.push(...(
+                    nb.elements.some(isLive) ?
+                        deadSpecifierSpans(nb.elements, isLive) :
+                        [deadImportSpan(node, refs)]
+                ))
                 return
             }
 
@@ -478,6 +596,49 @@ function cascadeRemove (
     return result
 }
 
+// What to remove from a named import that has a live name. A dead name
+// before a live one goes with the comma after it. The dead names after
+// the last live one go as a single span, from the comma before them, so
+// no two spans share a comma.
+function deadSpecifierSpans (
+    elements:readonly TypeScript.ImportSpecifier[],
+    isLive:(el:TypeScript.ImportSpecifier) => boolean
+):{ start:number, end:number }[] {
+    const spans:{ start:number, end:number }[] = []
+    let lastLive = elements.length - 1
+    while (!isLive(elements[lastLive])) lastLive--
+    elements.slice(0, lastLive).forEach((el, i) => {
+        if (isLive(el)) return
+        // The full start of a name is the end of the comma before it.
+        spans.push({
+            start: el.getStart(),
+            end: elements[i + 1].getFullStart(),
+        })
+    })
+    if (lastLive < elements.length - 1) {
+        spans.push({
+            start: elements[lastLive].getEnd(),
+            end: elements[elements.length - 1].getEnd(),
+        })
+    }
+    return spans
+}
+
+// What to remove from an import whose named or namespace bindings are
+// all dead. A live default keeps the declaration, so the span is then
+// the comma after the default through the last of the dead bindings.
+function deadImportSpan (
+    node:TypeScript.ImportDeclaration,
+    refs:Set<string>
+):{ start:number, end:number } {
+    const name = node.importClause?.name
+    const bindings = node.importClause?.namedBindings
+    if (name && bindings && refs.has(name.text)) {
+        return { start: name.getEnd(), end: bindings.getEnd() }
+    }
+    return { start: node.getStart(), end: node.getEnd() }
+}
+
 function collectReferences (
     sf:TypeScript.SourceFile
 ):Set<string> {
@@ -486,16 +647,14 @@ function collectReferences (
 
     ts.forEachChild(sf, node => {
         if (ts.isImportDeclaration(node)) {
-            if (
-                node.importClause?.namedBindings &&
-                ts.isNamedImports(
-                    node.importClause.namedBindings
-                )
-            ) {
-                for (const el of
-                    node.importClause
-                        .namedBindings.elements
-                ) {
+            if (node.importClause?.name) {
+                declared.add(node.importClause.name.text)
+            }
+            const nb = node.importClause?.namedBindings
+            if (nb && ts.isNamespaceImport(nb)) {
+                declared.add(nb.name.text)
+            } else if (nb) {
+                for (const el of nb.elements) {
                     declared.add(el.name.text)
                 }
             }

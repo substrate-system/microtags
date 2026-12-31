@@ -1200,7 +1200,10 @@ HTML) and `attrs` (an object of extra attributes, all strings).
 host attributes as serialized (not yet escaped) strings, and the inner
 HTML. `attrs` lists the declared props first, then the extra `attrs`,
 skipping prop-only props, null or false values, and extra names that are
-not valid attribute names. A true boolean is the empty string. Use it to
+not valid attribute names or that start with `on`, in any letter case.
+The exception is a JSON prop whose value is `null`: it is listed with the
+value `null`, so the browser reads it as `null` and not as `undefined`. A
+true boolean is the empty string. Use it to
 build the host with another renderer, such as a UI framework, while
 `render` stays the string form:
 
@@ -1711,8 +1714,9 @@ Mixed-case prop and attribute names, such as `maxLen` or `readOnly`,
 work in render functions and `html` templates as they do on an HTML
 page. In the markup of the page itself, server-rendered markup
 included, the browser reads XML and keeps their case. A component finds
-its declared props there either way, but a built-in attribute has to be
-lower case: `readonly`, not `readOnly`.
+its declared props there either way, and a later change to the attribute
+reaches the prop under either name, `maxLen` or `maxlen`. A built-in
+attribute has to be lower case: `readonly`, not `readOnly`.
 
 ## Named Elements and Inherited Keys
 
@@ -2045,6 +2049,11 @@ like `{ attributeName: value }`. Handles boolean values by adding a string, eg
 `{ disabled: true }` = `<button disabled>`. Arrays are converted to a list in
 quotes, eg `{ class: ['abc', 'def'] }` = `<div class="abc def">`
 
+Every value is escaped (`<`, `>`, `&`, `"`, `'`), so pass it unescaped. A
+name that is not a valid attribute name is skipped, and so is a name that
+starts with `on`, in any letter case. This includes `onclick`, and also a
+name such as `only`.
+
 ```ts
 type Attrs = Record<
     string,
@@ -2053,7 +2062,9 @@ type Attrs = Record<
 
 /**
  * Transform an object into an HTML attributes string. The object should be
- * like `{ attributeName: value }`.
+ * like `{ attributeName: value }`. Values are escaped. A name that is not
+ * a valid attribute name, or that starts with `on` in any letter case, is
+ * skipped.
  *
  * @param {Attrs} attrs An object for the attributes.
  * @returns {string} A string suitable for use as HTML attributes.
@@ -2087,11 +2098,34 @@ passthrough attributes using the class's static `props` list, joins
 children into one string, and calls the static `render`. Plain string
 tag names emit ordinary HTML.
 
-**Escaping.** Every interpolated string is escaped (`<`, `>`, `&`, `"`,
-`'`) before the parser sees it. Component output and `raw()` output
-are trusted and never re-escaped. Static template text is trusted.
+`h(type, props, ...children)` is the function `html` is built on. Call it
+directly to build markup without a template. A string child is text, so
+it is escaped. To write a string of HTML as markup, wrap it in `raw()`:
 
-**Arrays.** Array children (from `.map()`) are flattened automatically.
+```ts
+h('p', null, '<em>x</em>')       // <p>&lt;em&gt;x&lt;/em&gt;</p>
+h('p', null, raw('<em>x</em>'))  // <p><em>x</em></p>
+```
+
+The server build throws for a tag name that does not start with an ASCII
+letter, or that holds whitespace, `/` or `>`, and the error names the tag.
+In the browser, `mount` throws for a name that would reshape the tag, with
+the browser's own message.
+
+**Escaping.** Every interpolated string is escaped (`<`, `>`, `&`, `"`,
+`'`). In child position, any other value that is not markup, such as a
+number, is turned into a string and escaped the same way. `null`,
+`undefined` and `false` write nothing. The output of `html`, `h`, `raw()`
+and components is trusted and never re-escaped. Static template text is
+trusted.
+
+**Arrays.** Array children (from `.map()`) are flattened automatically,
+at any depth. Each string in them is escaped, and so is each string in an
+array that a signal or function returns.
+
+**Objects.** A plain object in a hole is text, on the server and in the
+browser, whatever keys it has. Data from JSON never becomes an element:
+only `html`, `h` and `raw()` make markup.
 
 **Void elements.** Write void tags in the self-closing form, like
 `<br />`, `<img src="x" />`, and `<input value=${v} />`. The output has
@@ -2113,6 +2147,27 @@ once. In the browser, `mount` updates the DOM, or the component's prop,
 when what it reads changes. A prop bound this way is read-only inside the
 component. An `on*` function is an event listener. To pass a function as
 the value of a component prop, return it from a thunk, `${() => format}`.
+
+**Disposing a mount.** `mount` returns a function that stops the updates
+and removes the listeners, and leaves the DOM in place:
+
+```ts
+const dispose = mount(el, html`<${MyCounter} start=${count} />`)
+dispose()
+```
+
+It also unbinds every component prop that the mount bound to a signal or a
+function. The prop keeps its last value and is an unbound prop from then
+on: it follows its attribute, and the component can write it. As it is
+unbound, effects that read the prop run again, with that last value. If one
+throws, the other props are still unbound, and then dispose throws its
+error. A component that a signal or function in child position stops
+returning is unbound in the same way.
+
+The mount knows only the bindings it made. If other code binds a signal to
+the same prop after the mount, by assigning to the prop or with
+[`bindProp`](#bindprop), dispose replaces that binding with the current
+value.
 
 **Declared events.** On a component that declared its events with
 [`withEvents`](#builderwitheventsfn), `on<key>` listens for the declared
@@ -2168,6 +2223,14 @@ start with a letter, `_` or `:`, followed by letters, digits, `-`,
 user data such as `x" onload="...`, is skipped without an error, on the
 server, in the browser, and on a component's host tag. Valid keys in the
 same spread are still written.
+
+A name that starts with `on`, in any letter case, is never written as an
+attribute. It binds a listener when its value is a function, and any other
+value, a signal included, is skipped without an error. So a spread of user
+data cannot write an event handler such as `onerror`. The templater cannot
+tell a spread key from a typed one, so an `onclick="go()"` typed in the
+template is skipped too, and so is a name such as `only`. The declared
+props of a component are not affected.
 
 **Void elements.** A void element with children throws instead of
 rendering, on the server and in the browser. Write void tags in the

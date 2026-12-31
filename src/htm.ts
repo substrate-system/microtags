@@ -34,6 +34,16 @@ function _checkVoid (type:unknown, children:unknown[]):void {
     }
 }
 
+// Any other tag name could change the shape of the opening tag. In the
+// browser, `createElement` is what throws for such a name.
+const _TAG = /^[a-z][^\s/>]*$/i
+
+function _checkTag (type:unknown):void {
+    if (typeof type === 'string' && !_TAG.test(type)) {
+        throw new Error(`Invalid tag name: "${type}"`)
+    }
+}
+
 // Brands markup across package copies, where `instanceof` fails.
 const _M = Symbol.for('microtags.markup')
 
@@ -92,20 +102,19 @@ const _OPEN = '<!--[-->'
 const _KIDS = '<!--[c-->'
 const _CLOSE = '<!--]-->'
 
-// A signal or function in child position is evaluated once. Its result
-// did not pass through `html`, so plain strings are escaped here.
+// A signal or function in child position is evaluated once.
 function _region (f:unknown):string {
-    const v = read(f)
-    const out = Array.isArray(v) ?
-        _flatten(v.map(_trust)) :
-        _flatten([_trust(v)])
-    return _OPEN + out + _CLOSE
+    return _OPEN + _flatten([read(f)]) + _CLOSE
 }
 
-function _trust (v:unknown):unknown {
-    return typeof v === 'string' ? _escHtml(v) : v
+// `htm` passes static template text as a plain string. An interpolated
+// string is already `_Escaped`, so a plain one at the top level of the
+// children is the author's own text. Never use this on nested values.
+function _static (v:unknown):unknown {
+    return typeof v === 'string' ? new Markup(v) : v
 }
 
+// Children to HTML. A value that is not markup is text, at every depth.
 function _flatten (
     children:unknown[]
 ):string {
@@ -117,7 +126,7 @@ function _flatten (
         } else if (typeof c === 'function' || isSignal(c)) {
             out += _region(c)
         } else {
-            out += String(c)
+            out += _isMarkup(c) ? String(c) : _escHtml(String(c))
         }
     }
     return out
@@ -137,13 +146,16 @@ function _isListener (k:string, v:unknown):boolean {
 }
 
 // A key that is not a valid attribute name, e.g. from a spread of user
-// data, is skipped so it cannot break out of the tag.
-const _ATTR = /^[a-z_:][-\w:.]*$/i
+// data, is skipped so it cannot break out of the tag. A name that starts
+// with `on` is skipped too, so data cannot write an event handler.
+const _ATTR = /^(?!on)[a-z_:][-\w:.]*$/i
 
 /**
  * The hyperscript function `html` is built on. Prefer the `html`
- * tagged template. Throws when a void tag (such as `input`) has
- * children.
+ * tagged template. A child that is not markup is text and is escaped;
+ * wrap an HTML string in `raw` to write it as markup. Throws when a
+ * void tag (such as `input`) has children, and for a tag name that does
+ * not start with an ASCII letter or that holds whitespace, `/` or `>`.
  *
  * @param type A tag name, a microtags element class, or a function.
  * @param props Attributes and props, or `null`.
@@ -154,6 +166,7 @@ export function h (
     props:Record<string, unknown> | null,
     ...children:unknown[]
 ):Markup {
+    _checkTag(type)
     _checkVoid(type, children)
     const inner = _flatten(children)
 
@@ -167,11 +180,11 @@ export function h (
         if (props) {
             for (const [k, pv] of Object.entries(props)) {
                 if (_isListener(k, pv)) continue
+                const own = declared.has(k)
+                if (!own && !_ATTR.test(k)) continue
                 const v = _val(pv)
-                if (declared.has(k)) {
+                if (own) {
                     compProps[k] = v
-                } else if (!_ATTR.test(k)) {
-                    continue
                 } else if (v === true) {
                     attrs[k] = ''
                 } else if (v !== false && v != null) {
@@ -198,7 +211,7 @@ export function h (
         let a = ''
         if (props) {
             for (const [k, pv] of Object.entries(props)) {
-                if (_isListener(k, pv) || !_ATTR.test(k)) continue
+                if (!_ATTR.test(k)) continue
                 const v = _val(pv)
                 if (v === true) {
                     a += ` ${k}`
@@ -222,14 +235,20 @@ export function h (
     return new Markup(inner)
 }
 
-const _htm = htm.bind(h)
+// The `h` that `htm` calls: it trusts static template text. Not
+// exported, since a direct caller's strings may be data.
+const _htm = htm.bind((
+    type:Parameters<typeof h>[0],
+    props:Record<string, unknown> | null,
+    ...children:unknown[]
+) => h(type, props, ...children.map(_static)))
 
 /**
- * Tagged template for HTML. Interpolated strings are escaped; markup
- * from `html`, `h` or `raw` is inserted as-is. A microtags element
- * class used as a tag renders through its `render` static. A signal or
- * function in a hole is read once, and `on*` listener props are
- * dropped, since the server output is static.
+ * Tagged template for HTML. Interpolated values are escaped, inside
+ * arrays too; markup from `html`, `h` or `raw` is inserted as-is. A
+ * microtags element class used as a tag renders through its `render`
+ * static. A signal or function in a hole is read once, and `on*`
+ * listener props are dropped, since the server output is static.
  *
  * ```ts
  * html`<p class=${cls}>${text}</p>`
@@ -251,8 +270,9 @@ export function html (
         strings, ...escaped
     )
     if (_isMarkup(result)) return result
-    if (Array.isArray(result) || isSignal(result)) {
-        return new Markup(_flatten([result]))
-    }
-    return new Markup(String(result ?? ''))
+    // With no enclosing element, `htm` returns the one value itself, or
+    // a new array that may hold static text. An array from a hole is
+    // data, not one that `htm` made.
+    const made = Array.isArray(result) && !escaped.includes(result)
+    return new Markup(_flatten((made ? result : [result]).map(_static)))
 }

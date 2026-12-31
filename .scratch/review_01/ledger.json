@@ -1,0 +1,506 @@
+{
+  "findings": [
+    {
+      "id": "AUD-01",
+      "persona": "auditor",
+      "title": "The Node ESM build entry fails during import",
+      "file": "src/build.ts",
+      "line": 7,
+      "severity": "critical",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-01"
+    },
+    {
+      "id": "AUD-02",
+      "persona": "auditor",
+      "title": "Cascade removes a live default import",
+      "file": "src/build.ts",
+      "line": 391,
+      "severity": "critical",
+      "verifierSeverity": "warning",
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed",
+          "severity": "warning"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-02"
+    },
+    {
+      "id": "AUD-03",
+      "persona": "auditor",
+      "title": "Mixed-case props miss attribute updates in HTML",
+      "file": "src/builders.ts",
+      "line": 570,
+      "severity": "critical",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-03"
+    },
+    {
+      "id": "AUD-04",
+      "persona": "auditor",
+      "title": "Client-created hosts leave caller children inert",
+      "file": "src/htm.browser.ts",
+      "line": 397,
+      "severity": "critical",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-04"
+    },
+    {
+      "id": "AUD-05",
+      "persona": "auditor",
+      "title": "Mount disposal leaves component props bound",
+      "file": "src/htm.browser.ts",
+      "line": 369,
+      "severity": "critical",
+      "verifierSeverity": "warning",
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed",
+          "severity": "warning"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-05"
+    },
+    {
+      "id": "AUD-06",
+      "persona": "auditor",
+      "title": "Server templates change literal text inside arrays",
+      "file": "src/htm.ts",
+      "line": 244,
+      "severity": "critical",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-06"
+    },
+    {
+      "id": "AUD-07",
+      "persona": "auditor",
+      "title": "Cascade can remove the support import a kept render link needs",
+      "file": "src/build.ts",
+      "line": 198,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-07"
+    },
+    {
+      "id": "AUD-08",
+      "persona": "auditor",
+      "title": "The transform strips render calls on shadowed imports",
+      "file": "src/build.ts",
+      "line": 272,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-08"
+    },
+    {
+      "id": "AUD-09",
+      "persona": "auditor",
+      "title": "JSON props lose explicit null values during server rendering",
+      "file": "src/render-support.ts",
+      "line": 30,
+      "severity": "warning",
+      "verifierSeverity": "info",
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed",
+          "severity": "info"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-09"
+    },
+    {
+      "id": "AUD-10",
+      "persona": "auditor",
+      "title": "A new row skips its first update when its item is undefined",
+      "file": "src/render.ts",
+      "line": 56,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "AUD-10"
+    },
+    {
+      "id": "RED-01",
+      "persona": "red-team",
+      "title": "Server child arrays bypass HTML escaping",
+      "file": "src/htm.ts",
+      "line": 120,
+      "severity": "warning",
+      "verifierSeverity": "critical",
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed",
+          "severity": "critical"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "RED-01"
+    },
+    {
+      "id": "RED-02",
+      "persona": "red-team",
+      "title": "Browser child data can impersonate a virtual node",
+      "file": "src/htm.browser.ts",
+      "line": 309,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "RED-02"
+    },
+    {
+      "id": "RED-03",
+      "persona": "red-team",
+      "title": "Attribute spreads accept inline event handlers",
+      "file": "src/htm.ts",
+      "line": 201,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "RED-03"
+    },
+    {
+      "id": "RED-04",
+      "persona": "red-team",
+      "title": "toAttributes lets values break out of quotes",
+      "file": "src/util.ts",
+      "line": 85,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "RED-04"
+    },
+    {
+      "id": "RED-05",
+      "persona": "red-team",
+      "title": "Server hyperscript inserts tag names verbatim",
+      "file": "src/htm.ts",
+      "line": 218,
+      "severity": "warning",
+      "verifierSeverity": "info",
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed",
+          "severity": "info"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "RED-05"
+    },
+    {
+      "id": "RED-06",
+      "persona": "red-team",
+      "title": "CLI copies source symlink targets into build output",
+      "file": "src/cli.ts",
+      "line": 140,
+      "severity": "warning",
+      "verifierSeverity": "info",
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed",
+          "severity": "info"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "RED-06"
+    },
+    {
+      "id": "RED-07",
+      "persona": "red-team",
+      "title": "Pages deploys output built from unlocked npm dependencies",
+      "file": ".github/workflows/gh-pages.yml",
+      "line": 34,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "RED-07"
+    },
+    {
+      "id": "PRA-01",
+      "persona": "pragmatist",
+      "title": "A failed bundle can make a test suite pass without running",
+      "file": "package.json",
+      "line": 141,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "PRA-01"
+    },
+    {
+      "id": "PRA-02",
+      "persona": "pragmatist",
+      "title": "The Node build-tool exports lack a package-level smoke test",
+      "file": "test/plugins.ts",
+      "line": 8,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "PRA-02"
+    },
+    {
+      "id": "PRA-03",
+      "persona": "pragmatist",
+      "title": "CI skips the XHTML compatibility suite",
+      "file": ".github/workflows/nodejs.yml",
+      "line": 29,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "PRA-03"
+    },
+    {
+      "id": "PRA-04",
+      "persona": "pragmatist",
+      "title": "Clean installs can change the build and test inputs",
+      "file": ".npmrc",
+      "line": 1,
+      "severity": "warning",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "PRA-04"
+    },
+    {
+      "id": "PRA-05",
+      "persona": "pragmatist",
+      "title": "Cascade reparses the entire module for each dependency layer",
+      "file": "src/build.ts",
+      "line": 346,
+      "severity": "warning",
+      "verifierSeverity": "info",
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed",
+          "severity": "info"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "PRA-05"
+    },
+    {
+      "id": "PRA-06",
+      "persona": "pragmatist",
+      "title": "Contributor guidance describes an obsolete generic build rule",
+      "file": "AGENTS.md",
+      "line": 557,
+      "severity": "info",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "PRA-06"
+    },
+    {
+      "id": "PRA-07",
+      "persona": "pragmatist",
+      "title": "An unused module duplicates the public attribute formatter",
+      "file": "src/attributes.ts",
+      "line": 14,
+      "severity": "info",
+      "verifierSeverity": null,
+      "rulings": [
+        {
+          "iteration": 1,
+          "ruling": "confirmed"
+        }
+      ],
+      "defenses": 0,
+      "dropped": false,
+      "status": "confirmed",
+      "lastReport": "verifier_01.md",
+      "section": "PRA-07"
+    }
+  ],
+  "open": {
+    "auditor": [],
+    "red-team": [],
+    "pragmatist": []
+  },
+  "disputed": 0,
+  "verdict": "BLOCK",
+  "counts": {
+    "confirmed": 24,
+    "refuted": 0,
+    "unproven": 0,
+    "withdrawn": 0,
+    "unresolved": 0,
+    "unruled": 0
+  }
+}

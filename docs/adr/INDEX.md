@@ -26,6 +26,7 @@ consume these and `CONTEXT.md` for the project glossary.
 | [ADR-018][adr-018] | One pass-through Trusted Types policy for parsed HTML | 2026-12-23 |
 | [ADR-019][adr-019] | What a page may hold and still be supported | 2026-12-24 |
 | [ADR-020][adr-020] | Declared events, host `on`/`off` and an opt-in wildcard | 2026-12-27 |
+| [ADR-021][adr-021] | What a template hole may hold | 2026-12-30 |
 
 [adr-006]: ADR-006-hono-html-scaffold.md
 [adr-007]: ADR-007-client-templater.md
@@ -42,3 +43,4 @@ consume these and `CONTEXT.md` for the project glossary.
 [adr-018]: ADR-018-trusted-types-policy.md
 [adr-019]: ADR-019-supported-page-boundary.md
 [adr-020]: ADR-020-declared-events.md
+[adr-021]: ADR-021-what-a-template-hole-may-hold.md

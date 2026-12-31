@@ -455,7 +455,6 @@ interface BuilderConfig {
     tag:string
     coercers:Record<string, Coercer<unknown>>
     observed:string[]
-    propNames:string[]
     propMetas:Record<string, PropMeta>
     refDefs:Record<string, RefDef>
     ctxDefs:Record<string, ContextToken<unknown>>
@@ -490,7 +489,6 @@ export class ComponentBuilder<
                 tag: cfg,
                 coercers: {},
                 observed: [],
-                propNames: [],
                 propMetas: {},
                 refDefs: {},
                 ctxDefs: {},
@@ -541,7 +539,6 @@ export class ComponentBuilder<
         const defs = fn(propDSL)
         const coercers:Record<string, Coercer<unknown>> = {}
         const observed:string[] = []
-        const propNames:string[] = []
         const propMetas:Record<string, PropMeta> = {}
 
         for (const [name, def] of Object.entries(defs)) {
@@ -550,7 +547,6 @@ export class ComponentBuilder<
                 def as PropDef<unknown>
             )
             coercers[name] = coercer
-            propNames.push(name)
 
             const kind = isPropOnly(def) || options?.inner?.includes(
                 name as I
@@ -567,7 +563,9 @@ export class ComponentBuilder<
             propMetas[name] = { kind, coercer }
 
             if (!isPropOnly(def)) {
-                observed.push(name)
+                // An HTML page reports a change in lower case. A repeated
+                // name is harmless.
+                observed.push(name, name.toLowerCase())
             }
         }
 
@@ -575,7 +573,6 @@ export class ComponentBuilder<
             ...this._c,
             coercers,
             observed,
-            propNames,
             propMetas,
             reflect: options?.reflect,
             inner: options?.inner,
@@ -756,7 +753,7 @@ export class ComponentBuilder<
             TAG: { value: c.tag, enumerable: true },
             refs: { value: Object.freeze(refNames), enumerable: true },
             props: {
-                value: Object.freeze([...c.propNames]),
+                value: Object.freeze(Object.keys(c.coercers)),
                 enumerable: true,
             },
         })

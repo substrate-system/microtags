@@ -52,6 +52,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose component declared `key` with `withEvents` listens for the
   declared event, `<tag name>:<key>`. The match is case-sensitive. Other
   `on*` props are unchanged.
+- **Breaking:** on the server, `h` from `microtags/htm` escapes string
+  children, as the browser build does. Wrap an HTML string in `raw()` to
+  write it as markup. See
+  [ADR-021](docs/adr/ADR-021-what-a-template-hole-may-hold.md).
+- **Breaking:** on the server, `h` from `microtags/htm` throws for a tag
+  name that does not start with an ASCII letter, or that holds
+  whitespace, `/` or `>`. This includes `<!doctype html>` and the empty
+  tag `<>` in an `html` template, which gave invalid HTML before.
+- **Breaking:** `toAttributes` from `microtags/util` escapes values. A
+  caller that escaped them first must stop, or they are escaped twice.
+- **Breaking:** `toAttributes` skips invalid attribute names.
+- **Breaking:** an attribute whose name starts with `on`, in any letter
+  case, is no longer written by `html`, `h`, a component's host tag or
+  `toAttributes`. In a template, a function under such a name is still a
+  listener. This leaves out a typed `onclick="go()"` and a non-prop name
+  such as `only`. See
+  [ADR-021](docs/adr/ADR-021-what-a-template-hole-may-hold.md).
+- **Breaking:** in the browser, an object in child position is shown as
+  text unless `h` made it, as on the server. Before, an object with a `t`
+  key, which data from JSON can hold, became an element. Markup from an
+  older copy of microtags also mounts as text, so load the same version
+  everywhere on a page. See
+  [ADR-021](docs/adr/ADR-021-what-a-template-hole-may-hold.md).
+- A JSON prop whose value is `null` is rendered as the attribute value
+  `null`, so the browser reads it as `null`. It was left out before.
+- The dispose function of `mount` unbinds the component props that the
+  mount bound. Each keeps its last value. A component that a region drops
+  is unbound too.
+
+### Fixed
+
+- A plain value assigned to a bound component prop is the only value that
+  effects see. They ran first with the value from before the binding.
+- On the server, `html` escapes strings inside arrays, at any depth, and
+  in arrays that a signal or function returns. Any other child that is not
+  markup, such as an object, is turned into a string and escaped too.
+- On the server, a template that is only one hole writes nothing for
+  `false`, and reads a function once as a region, as it does inside an
+  element.
+- `microtags/build`, `microtags/esbuild` and `microtags/vite` load
+  through `import` in Node.
+- The transform's `cascade` option no longer removes an import whose
+  default binding is still used. The same holds for a namespace binding
+  beside a default one.
+- A kept render link gets its `microtags/render-support` import when the
+  transform's `cascade` option removed an unused import of that module.
+  It gets one beside a type-only import of that module too, and none when
+  `cascade` removed the component that had the link.
+- The transform's `cascade` option no longer writes invalid syntax when
+  the last two or more names of a named import are unused.
+- The transform no longer strips `.render()` from a chain that starts at
+  a local binding named like the imported `define`.
+- `renderList` and `render` run `update` for a new element whose item is
+  `undefined`.
+- The children passed to a component are bound when the browser templater
+  creates the host: listeners are called, and signals update the page.
+  Before, they were bound only when the host was adopted from server HTML
+  or a region ran again.
 
 ## v0.2.0
 

@@ -52,11 +52,13 @@ imports the stripping plugin from `dist/vite.js`.
 - `npm run typecheck:hydration` -- type-check `server/` with Node types.
 - `npm run test:e2e` -- Playwright tests against the production server.
 - `npm run toc:hydration` -- regenerate this file's table of contents.
-- `npm run gate` -- run every check in the repo, cheapest first: lint,
-  build, typecheck, size, then the browser, SSR, build, plugins, CLI and
-  hydration suites, and the dev-server test. It stops on the first
-  failure. Playwright is not part of it; run `npm run test:e2e`
-  separately.
+- `npm run gate` -- run these checks in order, stopping on the first
+  failure: `lint`, `test:scripts`, `build`, `typecheck`, `size`,
+  `test:bundles`, `test:registry`, `test:env`, `test`, `test:generic`,
+  `test:preact`, `test:ssr`, `test:preact-ssr`, `test:build`,
+  `test:plugins`, `test:cli`, `test:hydration` and `test:hydration-dev`.
+  It leaves out `test:e2e`, `test:importmap` and `test:env-faults`; run
+  those separately.
 
 The Playwright browser is a one-time install:
 

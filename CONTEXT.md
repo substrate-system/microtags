@@ -198,7 +198,8 @@ _Avoid_: block, slot, island
 **Mount**:
 The browser templater's `mount(container, markup)`. It adopts the
 container's children when there are any, otherwise creates the nodes, and
-returns a dispose function that stops effects and removes listeners.
+returns a dispose function that stops effects, removes listeners and
+unbinds the component props that the mount bound.
 _Avoid_: render (that is the link), hydrate (that is the intent)
 
 **Adopt**:
@@ -233,9 +234,10 @@ _Avoid_: template string, partial
 
 **Trusted string**:
 Content the templater inserts without escaping. Markup (the output of the
-templater and of `raw`) and the output of a render function are trusted;
-every other interpolated string is escaped. Nesting markup never
-double-escapes it.
+templater and of `raw`), the output of a render function and the static
+text of a template are trusted. Every child value that is not markup is
+text: it is turned into a string and escaped, at any depth of array
+nesting. Nesting markup never double-escapes it.
 _Avoid_: safe string, raw HTML (that is the function name)
 
 ### Building for the client

@@ -104,6 +104,22 @@ check('a bound checkbox and option are on', chosen, () => {
         chosen.querySelector('select')!.selectedIndex === 1
 })
 
+const created = document.querySelector('#created')!
+check('the children of a created host are live', created, () => {
+    const Host = define('env-created')
+        .render(({ children }) => `<u>${children}</u>`)
+        .setup(() => {})
+    const n = signal(1)
+    let clicks = 0
+    mount(created, html`<${Host}><button title=${n}
+        onclick=${() => { clicks++ }}>${n}</button></${Host}>`)
+    const btn = created.querySelector('button')!
+    btn.click()
+    n.value = 2
+    return clicks === 1 && btn.title === '2' &&
+        btn.textContent === '2' && btn.isConnected
+})
+
 const mixedProp = document.querySelector('#mixed-prop')!
 check('a mixed-case prop is read from rendered output', mixedProp, () => {
     const Inner = define('env-inner')
@@ -133,6 +149,62 @@ check('a mixed-case prop is read from the page', authored, () => {
     host.maxLen = 8
     return first === 7 && host.attributes.length === 1 &&
         host.attributes[0].value === '8'
+})
+
+const changed = document.querySelector('env-changed')!
+check('a mixed-case prop follows its page attribute', changed, () => {
+    const Host = define('env-changed')
+        .withProps(p => ({ maxLen: p.number() }))
+        .setup(() => {})
+    const host:Element = changed
+    if (!(host instanceof Host)) return false
+    const first = host.maxLen
+    host.setAttribute('maxLen', '5')
+    const second = host.maxLen
+    host.removeAttribute('maxLen')
+    return first === 7 && second === 5 && Number.isNaN(host.maxLen)
+})
+
+// Rendered output holds the name in lower case on every page, so these
+// two change it under that name. The declared one would give an XHTML
+// host a second attribute.
+const mixedChanged = document.querySelector('#mixed-changed')!
+check('a mixed-case prop follows a rendered attribute', mixedChanged, () => {
+    const Inner = define('env-changed-inner')
+        .withProps(p => ({ maxLen: p.number() }))
+        .setup(() => {})
+    const Outer = define('env-changed-outer')
+        .render(() => '<env-changed-inner maxLen="7"></env-changed-inner>')
+        .setup(() => {})
+    mount(mixedChanged, html`<${Outer} />`)
+    const host = mixedChanged.querySelector('env-changed-inner')
+    if (!(host instanceof Inner)) return false
+    const first = host.maxLen
+    host.setAttribute('maxlen', '5')
+    const second = host.maxLen
+    host.removeAttribute('maxlen')
+    const absent = host.maxLen
+    host.setAttribute('maxlen', '6')
+    return first === 7 && second === 5 && Number.isNaN(absent) &&
+        host.maxLen === 6
+})
+
+const mixedInner = document.querySelector('#mixed-inner')!
+check('a mixed-case inner prop leaves a rendered host', mixedInner, () => {
+    const Inner = define('env-inner-prop')
+        .withProps(p => ({ innerId: p.string() }), { inner: ['innerId'] })
+        .setup(() => {})
+    const Outer = define('env-inner-prop-outer')
+        .render(() => '<env-inner-prop innerId="a"></env-inner-prop>')
+        .setup(() => {})
+    mount(mixedInner, html`<${Outer} />`)
+    const host = mixedInner.querySelector('env-inner-prop')
+    if (!(host instanceof Inner)) return false
+    const first = host.innerId
+    const left = host.attributes.length
+    host.setAttribute('innerid', 'b')
+    return first === 'a' && left === 0 &&
+        host.innerId === 'b' && host.attributes.length === 0
 })
 
 const mixedAttr = document.querySelector('#mixed-attr')!

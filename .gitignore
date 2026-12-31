@@ -19,3 +19,4 @@ playwright-report
 blob-report
 .agents
 .scratch/**/logs
+.bundles

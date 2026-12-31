@@ -135,6 +135,8 @@ export function factory<Props extends FactoryProps = FactoryProps> (
         static get observedAttributes () { return observedAttrNames }
 
         _props:Record<string, Signal<unknown>> = {}
+        // Per prop: the signal it reads when no other one is bound.
+        _own:Record<string, Callable<unknown>> = {}
         // Per prop: the external signal assigned to the accessor, if any.
         _bound:Record<string, Callable<ReadonlySignal<unknown>|undefined>> = {}
         _cleanups:(() => void)[] = []
@@ -153,7 +155,7 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                 this._internals = this.attachInternals()
             }
             for (const [name, coercer] of Object.entries(propDefs)) {
-                const own = signal(coercer(null))
+                const own = this._own[name] = signal(coercer(null))
                 const bound = signal<ReadonlySignal<unknown>|undefined>(undefined)
                 this._bound[name] = bound
                 // Reads go through the bound signal when one is set,
@@ -297,18 +299,23 @@ export function factory<Props extends FactoryProps = FactoryProps> (
             tryRunSetup()
         }
 
+        // `attr` is the declared name or its lower-case form, whichever
+        // the host holds; everything but the removal uses the declared one.
         attributeChangedCallback (
-            name:string,
+            attr:string,
             _old:string|null,
             next:string|null
         ) {
-            const coercer = propDefs[name]
-            const isInner = inner.includes(name)
-            if (!coercer || (next === null && isInner)) return
-            if (!this._bound[name]()) {
-                this._props[name].value = coercer(next)
+            for (const [name, coercer] of Object.entries(propDefs)) {
+                if (name.toLowerCase() === attr.toLowerCase()) {
+                    const isInner = inner.includes(name)
+                    if (next === null && isInner) return
+                    if (!this._bound[name]()) {
+                        this._props[name].value = coercer(next)
+                    }
+                    if (isInner) this.removeAttribute(attr)
+                }
             }
-            if (isInner) this.removeAttribute(name)
         }
 
         // A DOM move (`moveBefore`) keeps the host set up
@@ -403,7 +410,9 @@ export function factory<Props extends FactoryProps = FactoryProps> (
         (MicrotagElement.prototype as any).events = events
 
     // One accessor per prop. A signal is bound; anything else, functions
-    // included, unbinds and writes the prop.
+    // included, writes the prop and unbinds it. In that order: an effect
+    // follows `own` only once it is unbound, so it sees the new value and
+    // never the one `own` held before.
     for (const name of Object.keys(propDefs)) {
         Object.defineProperty(MicrotagElement.prototype, name, {
             get (this:MicrotagElement) { return this._props[name].value },
@@ -411,8 +420,8 @@ export function factory<Props extends FactoryProps = FactoryProps> (
                 if (isSignal(v)) {
                     this._bound[name](v)
                 } else {
+                    this._own[name](v)
                     this._bound[name](undefined)
-                    this._props[name].value = v
                 }
             },
             configurable: true,

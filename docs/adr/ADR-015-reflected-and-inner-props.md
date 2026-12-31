@@ -35,8 +35,9 @@ kind, so the statics leave it off the host tag while the render function
 still receives it. The render record and render support do not change.
 In the browser, `attributeChangedCallback` coerces the attribute into
 the prop and removes it; the removal (a `null` attribute) does not reset
-the prop. The prop is cleared by writing its absent value through the
-accessor.
+the prop. The attribute is removed under whichever name the host holds,
+the declared one or its lower-case form (ADR-018). The prop is cleared
+by writing its absent value through the accessor.
 
 ## Trade-offs
 

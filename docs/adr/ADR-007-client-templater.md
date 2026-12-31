@@ -71,7 +71,8 @@ In the browser, holes bind by position:
 markup against the DOM in document order, binds, and creates no nodes.
 An empty container gets new nodes. It returns a dispose function that
 stops effects and removes listeners, leaving the DOM in place. Mounting
-twice on one container throws.
+twice on one container throws. (Corrected 2026-12-30: dispose also
+unbinds the component props that the mount bound. See the notes.)
 
 Correction (2026-10-14): "binds, and creates no nodes" now holds for
 attributes too. Adoption writes no static attribute values. A bound
@@ -195,3 +196,75 @@ stops at the range's `end`, so it never adopts an element outside the
 range. A text node in a `raw()` span consumes only a text node, since
 text before the span merges with the span's leading text. The browser
 templater measures 5.31 kB, and its size limit is 5.35 kB.
+
+Correction (2026-12-30): the children passed to a host that the
+templater creates were parsed from a string and never bound, so their
+listeners and signals were dead until a region happened to run again.
+Now, once the render output is parsed, the host's children range is
+morphed toward the caller's items, as patching a kept host already did,
+so created and adopted hosts behave alike. The bindings belong to the
+mount or region that created the host. A component that leaves its
+children out has no range, and nothing is bound.
+
+The render function still gets the children as a string. For a mount, a
+component nested in them now has its own children marked with
+`<!--[c-->` too, as on the server, or they could not be found and bound.
+A signal or function among the children has its region markers there as
+well, so the string is the one the server passes. `String(markup)` still
+writes no markers.
+
+The option not taken was to hand the render function an empty marked
+range and create the children straight into it. That is less work per
+host, but a render function that looks at `children` would see nothing,
+and the client render would differ from the server's. The cost accepted
+is that the children of each created host are serialized, parsed and then
+patched. A function or signal among them is replaced by a region at that
+point, so the nodes first parsed for it are not kept. The browser
+templater measures 5.52 kB, and its size limit stays 5.6 kB.
+
+Correction (2026-12-30): dispose stopped effects and listeners, but a
+component prop that the mount had bound to a signal kept following it.
+Now dispose unbinds every prop the mount bound, those of components nested
+in a created host's children included. The prop keeps its last value,
+follows its attribute again and is writable from `setup` again. A function
+in a prop hole is unbound by the same rule.
+
+A host that a region drops is unbound in the same way. A host that a
+region keeps is not: unbinding and binding it again would re-run its
+effects for nothing. A region runs the cleanups of its previous run before
+it morphs, so releasing a prop is a second step that runs after the morph.
+By then a kept host has been bound again, and the templater's record of
+bindings names the new one, so the old release does nothing.
+
+The record knows only what the templater bound. If other code binds a
+signal to the same prop after the mount, by assigning to the accessor or
+with `bindProp`, dispose overwrites that binding with the current value.
+Exact ownership would need core to expose the bound signal. That costs
+bytes in four entries and adds a contract between package copies, so it
+was not taken.
+
+Unbinding assigns the current value through the accessor. If a function in
+the prop hole throws when it is read for the last time, because the data it
+reads is gone, the prop is unbound and set to `undefined`.
+
+With shorter equivalent forms elsewhere in the module, the browser
+templater measures 5.58 kB, and its size limit stays 5.6 kB.
+
+Correction (2026-12-30): the accessor dropped the binding before it wrote
+the value, so an effect that reads the prop ran first with the value the
+prop had of its own. For a prop with no attribute that is `undefined`: the
+effect could throw out of dispose, the value was lost and the releases
+after it were skipped. The accessor in core now writes the prop's own value
+first and drops the binding second. Nothing follows the own value while a
+signal is bound, so an effect runs once, with the last value. This holds for
+any plain value assigned to a bound prop. A release that throws, as an
+effect of the component may, no longer stops the others; the first error is
+thrown after the last release.
+
+The option not taken was a batch around the releases in the templater, with
+core unchanged. It adds about 150 B to the browser templater, which
+otherwise ships no code that runs queued effects, and the engine record of
+ADR-013 would need a `batch`. A host defined by an older copy of microtags
+keeps the old order. With this and the region markers in a created host's
+children string, the browser templater measures 5.62 kB, and its size limit
+is 5.65 kB.

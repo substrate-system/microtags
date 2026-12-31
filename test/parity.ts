@@ -1,8 +1,10 @@
 import { define } from '../src/index.js'
 import { signal } from './engine.js'
 
-// The server/browser attribute parity contract. Each case renders the
-// same markup input with a templater and expects the same HTML. The SSR
+// The server/browser parity contract for attributes and children. Each
+// case renders the same markup input with a templater and expects the
+// same HTML. Static text in a case holds no entities or markup
+// characters, since the browser shows it literally. The SSR
 // suite runs it against the server `html`; the browser suite runs it
 // against the browser `html` and compares the two outputs.
 
@@ -105,6 +107,43 @@ export const parityCases:ParityCase[] = [
         expected: '<parity-host label="a&amp;b&lt;c"></parity-host>',
     },
     {
+        name: 'string on attribute from a spread',
+        input: html => html`<img ...${{ onerror: 'go()', alt: 'x' }} />`,
+        expected: '<img alt="x">',
+    },
+    {
+        name: 'string on attribute in mixed case',
+        input: html => html`<img
+            ...${{ OnError: 'go()', ONLOAD: true, oNclick: 1, alt: 'x' }}
+        />`,
+        expected: '<img alt="x">',
+    },
+    {
+        name: 'string on attributes of a host',
+        input: html => html`<${Host}
+            ...${{ onclick: 'go()', OnError: 'go()', 'data-on': 'x' }}
+        />`,
+        expected: '<parity-host data-on="x"></parity-host>',
+    },
+    {
+        name: 'signal in an on attribute',
+        input: html => html`<p onclick=${signal('go()')}><${Host}
+            onclick=${signal('go()')} /></p>`,
+        expected: '<p><parity-host></parity-host></p>',
+    },
+    {
+        name: 'function in an on attribute, in any case',
+        input: html => html`<p onclick=${() => 'go()'}
+            OnClick=${() => 'go()'}><${Host} onclick=${() => 'go()'}
+            OnClick=${() => 'go()'} /></p>`,
+        expected: '<p><parity-host></parity-host></p>',
+    },
+    {
+        name: 'non-prop attribute named only',
+        input: html => html`<${Host} only="a" label="b"><p only="a"></p><//>`,
+        expected: '<parity-host label="b"><p></p></parity-host>',
+    },
+    {
         name: 'signal in a child hole',
         input: html => html`<p>${signal('a&b<c')}</p>`,
         expected: '<p>a&amp;b&lt;c</p>',
@@ -135,5 +174,60 @@ export const parityCases:ParityCase[] = [
         }</${Host}>`,
         expected: '<parity-host data-x="&quot;">' +
             '<b title="a&amp;b">&amp;</b></parity-host>',
+    },
+    {
+        name: 'array of strings in a child hole',
+        input: html => html`<p>${['<em>x</em>', 'a&b', '"\'']}</p>`,
+        expected: '<p>&lt;em&gt;x&lt;/em&gt;a&amp;b&quot;&#39;</p>',
+    },
+    {
+        name: 'nested array in a child hole',
+        input: html => html`<p>${['<a', ['<b', ['<c']]]}</p>`,
+        expected: '<p>&lt;a&lt;b&lt;c</p>',
+    },
+    {
+        name: 'function that returns a nested array',
+        input: html => html`<p>${() => ['<a', ['<b', ['<c']]]}</p>`,
+        expected: '<p>&lt;a&lt;b&lt;c</p>',
+    },
+    {
+        name: 'signal that holds a nested array',
+        input: html => html`<p>${signal(['<a', ['<b', ['<c']]])}</p>`,
+        expected: '<p>&lt;a&lt;b&lt;c</p>',
+    },
+    {
+        name: 'array of strings as host children',
+        input: html => html`<${Host}>${['<a', ['<b']]}</${Host}>`,
+        expected: '<parity-host>&lt;a&lt;b</parity-host>',
+    },
+    {
+        name: 'markup beside strings in a nested array',
+        input: html => html`<p>${[html`<b>${'&'}</b>`, ['<']]}</p>`,
+        expected: '<p><b>&amp;</b>&lt;</p>',
+    },
+    {
+        name: 'null, undefined, false and a number in an array',
+        input: html => html`<p>${[null, undefined, false, 0]}</p>`,
+        expected: '<p>0</p>',
+    },
+    {
+        name: 'plain object in a child hole',
+        input: html => html`<p>${{ a: 1 }}</p>`,
+        expected: '<p>[object Object]</p>',
+    },
+    {
+        name: 'object with the keys of a node description',
+        input: html => html`<p>${{ t: 'img', p: { src: 'x' }, c: [] }}</p>`,
+        expected: '<p>[object Object]</p>',
+    },
+    {
+        name: 'object with p and c keys but no t key',
+        input: html => html`<p>${{ p: { key: 'k' }, c: ['x'] }}</p>`,
+        expected: '<p>[object Object]</p>',
+    },
+    {
+        name: 'object whose string form holds markup characters',
+        input: html => html`<p>${{ toString: () => '<em>x</em>' }}</p>`,
+        expected: '<p>&lt;em&gt;x&lt;/em&gt;</p>',
     },
 ]

@@ -16,6 +16,7 @@ import {
     coerceString,
     coerceBoolean,
     coerceJson,
+    toAttributes,
 } from '../src/util.js'
 
 // These tests run under Node with no DOM (see `npm run test:ssr`).
@@ -245,6 +246,41 @@ test('render: coercer round-trip for number, string, boolean, json', t => {
     )
 })
 
+const JsonNullEl = define('ssr-json-null')
+    .withProps(p => ({ config: p.json<{ id:number } | null>() }))
+    .render(() => '')
+    .setup(() => {})
+
+type JsonNullProps = Parameters<typeof JsonNullEl.render>[0]
+
+test('render: a null json prop round-trips as null', t => {
+    const html = JsonNullEl.render({ config: null })
+    const match = html.match(/\bconfig="([^"]*)"/)
+    t.ok(match, 'the host tag has the attribute')
+    t.equal(coerceJson(match?.[1] ?? ''), null, 'it reads back as null')
+
+    const { attrs } = JsonNullEl.renderParts({ config: null })
+    t.equal(attrs.config, 'null', 'renderParts lists the string null')
+})
+
+test('render: an undefined json prop has no attribute', t => {
+    const props = { config: undefined } as unknown as JsonNullProps
+    t.ok(!JsonNullEl.render(props).includes('config'), 'not on the host tag')
+    t.equal('config' in JsonNullEl.renderParts(props).attrs, false,
+        'not in renderParts attrs')
+})
+
+test('render: a json prop holding a function has no attribute', t => {
+    const props = { config: () => {} } as unknown as JsonNullProps
+    let html = 'threw'
+    try {
+        html = JsonNullEl.render(props)
+    } catch {}
+    t.equal(html, '<ssr-json-null></ssr-json-null>', 'a bare host tag')
+    t.equal('config' in JsonNullEl.renderParts(props).attrs, false,
+        'not in renderParts attrs')
+})
+
 test('render: boolean true is bare, false/null/undefined omit, prop-only omits, schema uses String', t => {
     const El = define('ssr-attr-rules')
         .withProps(p => ({
@@ -403,6 +439,34 @@ test('render: host tag skips extra attributes with invalid names', t => {
         'only valid extra attribute names reach the host tag'
     )
     t.ok(!out.includes('onload'), 'hostile key does not break out')
+})
+
+test('render: extra attributes that start with `on` are skipped', t => {
+    const El = define('ssr-on-attr-name')
+        .withProps(p => ({ n: p.number() }))
+        .render(() => '')
+        .setup(() => {})
+    const opts = {
+        attrs: {
+            onerror: 'go()',
+            OnClick: 'go()',
+            only: 'x',
+            'data-on': 'yes',
+            class: 'big',
+        },
+    }
+
+    t.equal(
+        El.render({ n: 1 }, opts),
+        '<ssr-on-attr-name n="1" data-on="yes" class="big">' +
+            '</ssr-on-attr-name>',
+        'render writes only the other names'
+    )
+    t.deepEqual(
+        Object.entries(El.renderParts({ n: 1 }, opts).attrs),
+        [['n', '1'], ['data-on', 'yes'], ['class', 'big']],
+        'renderParts holds only the other names'
+    )
 })
 
 test('render: declared props serialize unchanged, names unvalidated', t => {
@@ -687,6 +751,68 @@ test('html SSR: array of markup in child position flattens', t => {
     )
 })
 
+test('html SSR: a string child passed straight to h is escaped', t => {
+    const x = '<em>x</em>'
+    const text = '&lt;em&gt;x&lt;/em&gt;'
+    t.equal(String(h('p', null, x)), `<p>${text}</p>`, 'top level')
+    t.equal(
+        String(h('p', null, [x, [x]])),
+        `<p>${text}${text}</p>`,
+        'inside an array, at each depth'
+    )
+    t.equal(
+        String(h(ParityHost as any, null, x)),
+        `<parity-host><!--[c-->${text}<!--]--></parity-host>`,
+        'as a component child'
+    )
+})
+
+test('html SSR: markup passed to h is not escaped again', t => {
+    const kids = [
+        h('b', null, '&'), html`<i>${'&'}</i>`, raw('<u>x</u>')
+    ]
+    const out = '<b>&amp;</b><i>&amp;</i><u>x</u>'
+    t.equal(String(h('p', null, ...kids)), `<p>${out}</p>`, 'top level')
+    t.equal(String(h('p', null, [kids])), `<p>${out}</p>`, 'in an array')
+})
+
+test('html SSR: a template that is one hole escapes its value', t => {
+    const arr = ['<em>x</em>', ['<']]
+    const text = '&lt;em&gt;x&lt;/em&gt;&lt;'
+    t.equal(String(html`${arr}`), text, 'an array of strings')
+    t.equal(String(html`${arr}${arr}`), text + text, 'two arrays')
+    t.equal(
+        String(html`${{ toString: () => '<b>' }}`),
+        '&lt;b&gt;',
+        'an object'
+    )
+    t.equal(String(html`${false}`), '', 'false writes nothing')
+    t.equal(
+        String(html`${() => ['<']}`),
+        '<!--[-->&lt;<!--]-->',
+        'a function is a region'
+    )
+})
+
+test('html SSR: static text with no enclosing element is unchanged', t => {
+    t.equal(String(html`a &amp; b`), 'a &amp; b', 'text only')
+    t.equal(
+        String(html`a &amp; ${'<x>'}`),
+        'a &amp; &lt;x&gt;',
+        'beside a string hole'
+    )
+    t.equal(
+        String(html`a &amp; ${['<x>']}`),
+        'a &amp; &lt;x&gt;',
+        'beside an array hole'
+    )
+    t.equal(
+        String(html`<p>a &amp; ${['<x>']}</p>`),
+        '<p>a &amp; &lt;x&gt;</p>',
+        'inside an element'
+    )
+})
+
 test('html SSR: render returning markup matches render returning string',
     t => {
         const A = define('ssr-markup-a')
@@ -822,6 +948,20 @@ test('html SSR: function-valued on<event> props are omitted', t => {
         '<ssr-onkey></ssr-onkey>', 'omitted on host that declared it')
 })
 
+test('html SSR: an on<event> function is not called, in any case', t => {
+    const El = define('ssr-onevent-case')
+        .render(() => '')
+        .setup(() => {})
+    let calls = 0
+    const fn = () => { calls++ }
+    const on = { onclick: fn, OnClick: fn, ONCLICK: fn }
+    t.equal(
+        String(html`<p ...${on}><${El} ...${on} /></p>`),
+        '<p><ssr-onevent-case></ssr-onevent-case></p>'
+    )
+    t.equal(calls, 0, 'listeners do not run while rendering')
+})
+
 test('html SSR: static page output is unchanged', t => {
     const El = define('ssr-static-page')
         .withProps(p => ({ n: p.number() }))
@@ -873,6 +1013,59 @@ test('html SSR: a self-closed void element does not throw', t => {
     const out = String(html`<form><input type="text" /><b>go</b></form>`)
     t.ok(!out.includes('</input>'), 'no closing tag')
     t.ok(out.includes('<b>go</b>'), 'following content kept')
+})
+
+// The message `h` throws for a tag name, or `null` when it renders.
+function tagError (name:string):string|null {
+    try {
+        h(name, null, 'x')
+        return null
+    } catch (err) {
+        return (err as Error).message
+    }
+}
+
+test('h SSR: a tag name that could reshape the tag throws', t => {
+    const names = [
+        'p data-added="yes"',
+        'p\tid="x"',
+        'p\n',
+        'p/',
+        'p><img',
+    ]
+    for (const name of names) {
+        const msg = tagError(name)
+        t.ok(msg !== null, `${JSON.stringify(name)} throws`)
+        t.ok(msg?.includes(name), 'the error names the tag')
+    }
+})
+
+test('h SSR: a tag name must start with an ASCII letter', t => {
+    for (const name of ['', '1a', '-a', '!doctype', '<p', '\u00e9a']) {
+        const msg = tagError(name)
+        t.ok(msg !== null, `${JSON.stringify(name)} throws`)
+        t.ok(msg?.includes(`"${name}"`), 'the error names the tag')
+    }
+})
+
+test('h SSR: a valid tag name still renders', t => {
+    for (const name of ['p', 'h1', 'my-element', 'foreignObject']) {
+        t.equal(String(h(name, null, 'x')), `<${name}>x</${name}>`,
+            `${name} renders`)
+    }
+})
+
+test('h SSR: a class or a function as the tag is not checked', t => {
+    const El = define('ssr-tag-class')
+        .render(({ children }) => html`<p>${raw(String(children))}</p>`)
+        .setup(() => {})
+    t.equal(
+        String(h(El as unknown as Parameters<typeof h>[0], null)),
+        '<ssr-tag-class><p></p></ssr-tag-class>',
+        'the class renders'
+    )
+    t.equal(String(h(() => 'unused', null, 'x')), 'x',
+        'a function writes its children')
 })
 
 // The browser templater has its own `Markup` class, so it stands in
@@ -1066,4 +1259,69 @@ test('library button: server render puts inner props on the button', t => {
     t.ok(btn.includes('aria-label="Save it"'),
         'aria-label on the inner button')
     t.ok(btn.endsWith('>Save'), 'label is inside the inner button')
+})
+
+// toAttributes: its output goes inside a tag, whatever the values hold
+
+test('toAttributes: valid pairs are written, falsy values left out', t => {
+    t.equal(
+        toAttributes({
+            id: 'main',
+            tabindex: 2,
+            disabled: true,
+            class: ['a', 'b', 3],
+            hidden: false,
+            title: null,
+            lang: undefined,
+        }),
+        'id="main" tabindex="2" disabled class="a b 3"'
+    )
+})
+
+test('toAttributes: a value cannot close its attribute', t => {
+    t.equal(
+        toAttributes({ title: 'a" b="x', id: 'main' }),
+        'title="a&quot; b=&quot;x" id="main"'
+    )
+    t.equal(
+        toAttributes({ title: '&"\'<>' }),
+        'title="&amp;&quot;&#39;&lt;&gt;"',
+        'the five characters are escaped'
+    )
+})
+
+test('toAttributes: a joined array is escaped', t => {
+    t.equal(
+        toAttributes({ id: 'main', class: ['a"', '<b>', 3] }),
+        'id="main" class="a&quot; &lt;b&gt; 3"'
+    )
+})
+
+test('toAttributes: an invalid name is skipped', t => {
+    t.equal(
+        toAttributes({
+            id: 'main',
+            'a b': 'x',
+            'x="1" y': true,
+            '1a': ['x'],
+            '': 'x',
+            'data-x': 'y',
+            'xlink:href': '#z',
+        }),
+        'id="main" data-x="y" xlink:href="#z"'
+    )
+})
+
+test('toAttributes: a name that starts with `on` is skipped', t => {
+    t.equal(
+        toAttributes({
+            id: 'main',
+            onerror: 'go()',
+            OnClick: 'go()',
+            ONLOAD: true,
+            only: ['x'],
+            'data-on': 'y',
+        }),
+        'id="main" data-on="y"'
+    )
 })

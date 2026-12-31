@@ -5,8 +5,8 @@ const elementKeys = new WeakMap<Element, string | number>()
  * Render a keyed list into `container` by cloning `template`. Elements
  * are matched to items by key: an existing element is kept and moved
  * into place, a new key clones the template's first element child, and
- * elements whose key is gone are removed. `update` runs for an element
- * only when its item changed (by identity).
+ * elements whose key is gone are removed. `update` runs for a new
+ * element, and for a kept one only when its item changed (by identity).
  *
  * @param container The parent element of the list.
  * @param template Its content's first element child is the item.
@@ -53,7 +53,8 @@ export function renderList<T, E extends Element = Element> (
             elementKeys.set(el, key)
         }
 
-        if (elementData.get(el) !== item) {
+        // a new element has no recorded item, which reads as `undefined`
+        if (elementData.get(el) !== item || !existingByKey.has(key)) {
             update(el, item)
             elementData.set(el, item)
         }
@@ -77,7 +78,7 @@ const tplIds = new WeakMap<HTMLTemplateElement, number>()
 /**
  * Render a single item into `container` by cloning `template` once.
  * Later calls with the same template reuse the element, running
- * `update` only when `data` changed (by identity).
+ * `update` again only when `data` changed (by identity).
  *
  * @param container The element to render into.
  * @param template Its content's first element child is cloned.

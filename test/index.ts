@@ -1701,6 +1701,24 @@ test('render: calling render again with same template reuses element', t => {
     t.equal(container.children.length, 1, 'still one child')
 })
 
+test('render: updates a new element when data is undefined', t => {
+    const container = document.createElement('div')
+    const tpl = makeTemplate('<li></li>')
+    const updated:Element[] = []
+    const options = {
+        data: undefined,
+        update: (el:Element) => { updated.push(el) },
+    }
+
+    render(container, tpl, options)
+    t.equal(updated.length, 1, 'update runs once for the new element')
+    t.equal(updated[0], container.children[0],
+        'update gets the new element')
+
+    render(container, tpl, options)
+    t.equal(updated.length, 1, 'the same data skips update')
+})
+
 test('render: works with no options', t => {
     const container = document.createElement('div')
     const tpl = makeTemplate('<li></li>')
@@ -2084,6 +2102,26 @@ test('renderList: skips update when data item is unchanged', t => {
     })
 
     t.equal(updateCount, 1, 'update called only once when item is same ref')
+})
+
+test('renderList: updates a new element whose item is undefined', t => {
+    const container = document.createElement('ul')
+    const tpl = makeTemplate('<li></li>')
+    const data = ['a', undefined]
+    const updated:Element[] = []
+    const options = {
+        data,
+        key: (_item:string|undefined, i:number) => i,
+        update: (el:Element) => { updated.push(el) },
+    }
+
+    renderList(container, tpl, options)
+    t.equal(updated.length, 2, 'update runs once per new element')
+    t.equal(updated[1], container.children[1],
+        'update gets the element of the undefined item')
+
+    renderList(container, tpl, options)
+    t.equal(updated.length, 2, 'the same items skip update')
 })
 
 // Builder .render link: browser hydration tests
@@ -2553,6 +2591,63 @@ test('String(): another copy\'s markup is not escaped', t => {
     t.ok(tpl.content.querySelector('div > i'), 'nested markup is HTML')
 })
 
+// What JSON data can hold: the keys of a node description
+function lookalike ():unknown {
+    return JSON.parse('{"t":"img","p":{"alt":"x"},"c":[]}')
+}
+
+test('mount: an object with a t key creates no element', t => {
+    const box = document.createElement('div')
+    const dispose = mount(box, bhtml`<p>${lookalike()}</p>`)
+    const p = box.querySelector('p')!
+    t.equal(box.querySelector('img'), null, 'no element of that tag')
+    t.equal(p.childNodes.length, 1, 'one node for the object')
+    t.equal(p.firstChild?.nodeType, Node.TEXT_NODE, 'it is text')
+    dispose()
+})
+
+test('mount: an object with p and c keys but no t key is one text node',
+    t => {
+        const box = document.createElement('div')
+        const dispose = mount(box, bhtml`<p>${
+            { p: null, c: [bhtml`<i></i>`, 'x'] }
+        }</p>`)
+        const p = box.querySelector('p')!
+        t.equal(box.querySelector('i'), null, 'its children are not read')
+        t.equal(p.childNodes.length, 1, 'one node for the object')
+        t.equal(p.firstChild?.nodeType, Node.TEXT_NODE, 'it is text')
+        dispose()
+    })
+
+test('mount: objects with the same p.key are not keyed items', t => {
+    const box = document.createElement('div')
+    const same = { t: 'img', p: { key: 'a' }, c: [] }
+    try {
+        const dispose = mount(box, bhtml`<p>${[same, same]}</p>`)
+        t.equal(box.querySelector('p')!.childNodes.length, 2,
+            'one text node for each')
+        dispose()
+    } catch (err) {
+        t.fail('threw: ' + (err as Error).message)
+    }
+})
+
+test('region: a later run that returns an object with a t key', t => {
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    const data = signal<unknown>(null)
+    const dispose = mount(box, bhtml`<p>${() =>
+        data.value || bhtml`<img alt="x" />`}</p>`)
+    t.ok(box.querySelector('img'), 'the first run made the element')
+    data.value = lookalike()
+    t.equal(box.querySelector('img'), null, 'the element is not kept')
+    t.ok(Array.from(box.querySelector('p')!.childNodes).some(n => {
+        return n.nodeType === Node.TEXT_NODE
+    }), 'the object is text')
+    dispose()
+    box.remove()
+})
+
 test('mount: a signal component prop updates the host', t => {
     const seen:string[] = []
     const Kept = define('test-mount-sigprop')
@@ -2741,6 +2836,406 @@ test('mount: dispose stops updates and listeners, keeps the DOM', t => {
     t.equal(clicks, 0, 'listener no longer fires')
     t.equal(box.firstElementChild, btn, 'node still in the container')
 })
+
+// A host the templater creates: its caller children are live
+
+// A component that puts its children in its render output.
+function wrapper (tag:string) {
+    return define(tag)
+        .render(({ children }) => `<section>${children}</section>`)
+        .setup(() => {})
+}
+
+function liveBox ():HTMLElement {
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    return box
+}
+
+test('mount: a listener on a child of a created host is called', t => {
+    const Wrap = wrapper('test-kids-listener')
+    const box = liveBox()
+    let clicks = 0
+    mount(box, bhtml`<${Wrap}><button
+        onclick=${() => { clicks++ }}>go</button></${Wrap}>`)
+    box.querySelector('button')!.click()
+    t.equal(clicks, 1, 'called once per click')
+    box.remove()
+})
+
+test('mount: a signal in a child of a created host updates it', t => {
+    const Wrap = wrapper('test-kids-signal')
+    const box = liveBox()
+    const n = signal(1)
+    mount(box, bhtml`<${Wrap}><p title=${n}>${n}</p></${Wrap}>`)
+    const p = box.querySelector(`${Wrap.TAG} section > p`) as HTMLElement
+    const first = p.textContent
+    n.value = 2
+    t.equal(p.title, '2', 'the attribute follows the signal')
+    t.notEqual(p.textContent, first, 'the text changed')
+    t.equal(box.querySelectorAll('p').length, 1, 'the child is there once')
+    box.remove()
+})
+
+test('mount: a component in a created host follows its signal prop', t => {
+    const Wrap = wrapper('test-kids-outer')
+    const Inner = define('test-kids-inner')
+        .withProps(p => ({ n: p.number() }))
+        .render(() => '<i></i>')
+        .setup(() => {})
+    const box = liveBox()
+    const n = signal(1)
+    mount(box, bhtml`<${Wrap}><${Inner} n=${n} /></${Wrap}>`)
+    const inner = box.querySelector(Inner.TAG) as InstanceType<typeof Inner>
+    t.equal(inner.n, 1, 'starts with the signal value')
+    n.value = 2
+    t.equal(inner.n, 2, 'follows the signal')
+    box.remove()
+})
+
+test('mount: children of a component in a created host are live', t => {
+    const Outer = wrapper('test-kids-deep-outer')
+    const Inner = wrapper('test-kids-deep-inner')
+    const box = liveBox()
+    let clicks = 0
+    mount(box, bhtml`<${Outer}><${Inner}><button
+        onclick=${() => { clicks++ }}>go</button></${Inner}></${Outer}>`)
+    box.querySelector('button')!.click()
+    t.equal(clicks, 1, 'the listener two hosts down is called')
+    box.remove()
+})
+
+test('mount: an svg child of a created host stays svg', t => {
+    const Wrap = wrapper('test-kids-svg')
+    const box = liveBox()
+    mount(box, bhtml`<${Wrap}><svg viewBox="0 0 1 1"><clipPath
+        id="c"><path d="M0 0" /></clipPath></svg></${Wrap}>`)
+    const els = Array.from(box.querySelectorAll('svg, svg *'))
+    t.equal(els.length, 3, 'every element is there')
+    t.ok(els.every(el => el instanceof SVGElement), 'in the svg namespace')
+    box.remove()
+})
+
+test('mount: dispose stops the children of a created host', t => {
+    const Wrap = wrapper('test-kids-dispose')
+    const box = liveBox()
+    const n = signal(1)
+    let clicks = 0
+    const dispose = mount(box, bhtml`<${Wrap}><button title=${n}
+        onclick=${() => { clicks++ }}>${n}</button></${Wrap}>`)
+    const btn = box.querySelector('button')!
+    btn.click()
+    n.value = 2
+    t.equal(clicks, 1, 'the listener works before dispose')
+    t.equal(btn.title, '2', 'the signal is followed before dispose')
+    const text = btn.textContent
+    dispose()
+    btn.click()
+    n.value = 3
+    t.equal(clicks, 1, 'the listener is no longer called')
+    t.equal(btn.title, '2', 'the attribute no longer updates')
+    t.equal(btn.textContent, text, 'the text no longer updates')
+    t.equal(box.querySelector('button'), btn, 'the DOM is kept')
+    box.remove()
+})
+
+test('mount: a render function gets the same children as on the server',
+    t => {
+        const seen:string[] = []
+        const Wrap = define('test-kids-same')
+            .render(({ children }) => {
+                seen.push(children)
+                return `<section>${children}</section>`
+            })
+            .setup(() => {})
+        const Inner = wrapper('test-kids-same-inner')
+        const page = (tpl:typeof bhtml | typeof html) =>
+            (tpl as typeof bhtml)`<${Wrap}><p class="a">x</p><${Inner}
+                id="i"><b>${'<z>'}</b></${Inner}></${Wrap}>`
+        String(page(html))
+        const server = seen.pop()!
+        seen.length = 0
+        mount(document.createElement('div'), page(bhtml))
+        t.ok(server.includes('<p'), 'the server passes the children')
+        t.equal(seen[0], server, 'the browser passes the same string')
+    })
+
+test('mount: a render function gets the same live children as on the server',
+    t => {
+        const seen:string[] = []
+        const Wrap = define('test-kids-same-live')
+            .render(({ children }) => {
+                seen.push(children)
+                return `<section>${children}</section>`
+            })
+            .setup(() => {})
+        const Inner = wrapper('test-kids-same-live-inner')
+        const n = signal(1)
+        const page = (tpl:typeof bhtml | typeof html) => {
+            const to = tpl as typeof bhtml
+            return to`<${Wrap}><b title=${n}>${n}</b>${() => false}${
+                () => ['<x>', () => to`<i>${n}</i>`]
+            }<${Inner}>${() => n.value + 1}</${Inner}></${Wrap}>`
+        }
+        String(page(html))
+        const server = seen.pop()!
+        seen.length = 0
+        const box = liveBox()
+        mount(box, page(bhtml))
+        t.ok(server.includes('<b'), 'the server passes the children')
+        t.equal(seen[0], server, 'the browser passes the same string')
+        n.value = 2
+        t.equal(box.querySelector('b')!.textContent, '2',
+            'a signal in the children is followed')
+        t.equal(box.querySelectorAll('b, i').length, 2,
+            'each child is there once')
+        t.ok(!String(page(bhtml)).includes('<!--'),
+            'converting markup to a string writes no markers')
+        box.remove()
+    })
+
+test('mount: a component that leaves its children out mounts', t => {
+    const Drop = define('test-kids-drop')
+        .render(() => '<i></i>')
+        .setup(() => {})
+    const box = liveBox()
+    const n = signal(1)
+    mount(box, bhtml`<${Drop}><p title=${n}>${n}</p></${Drop}><hr />`)
+    n.value = 2
+    t.ok(box.querySelector(`${Drop.TAG} > i`), 'the host has its markup')
+    t.equal(box.querySelector('p'), null, 'the children are left out')
+    t.ok(box.querySelector('hr'), 'what follows the host is mounted')
+    box.remove()
+})
+
+// Dispose unbinds the component props that the mount bound
+
+// A component with a `label` prop that records each value an effect in
+// its setup reads. `write` writes the prop from inside setup.
+function labelled (tag:string) {
+    const seen:string[] = []
+    let write!:(s:string) => void
+    const El = define(tag)
+        .withProps(p => ({ label: p.string() }))
+        .render(() => '<i></i>')
+        .setup(ctx => {
+            ctx.effect(() => { seen.push(ctx.props.label.value) })
+            write = s => { ctx.props.label.value = s }
+        })
+    return { El, seen, write: (s:string) => write(s) }
+}
+
+test('mount: dispose unbinds a prop of a created host', t => {
+    const { El, seen } = labelled('test-unbind-created')
+    const box = liveBox()
+    const label = signal('one')
+    const dispose = mount(box, bhtml`<${El} label=${label} />`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    label.value = 'two'
+    t.equal(host.label, 'two', 'the prop follows before dispose')
+    dispose()
+    t.equal(host.label, 'two', 'the prop keeps its last value')
+    const runs = seen.length
+    label.value = 'three'
+    t.equal(host.label, 'two', 'a later write does not reach the prop')
+    t.equal(seen.length, runs, 'the effect in setup does not run again')
+    box.remove()
+})
+
+test('mount: dispose unbinds a function in a prop hole', t => {
+    const { El, seen } = labelled('test-unbind-thunk')
+    const box = liveBox()
+    const n = signal(1)
+    const dispose = mount(box, bhtml`<${El} label=${() => 'n' + n.value} />`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    n.value = 2
+    t.equal(host.label, 'n2', 'the prop follows before dispose')
+    dispose()
+    t.equal(host.label, 'n2', 'the prop keeps its last value')
+    const runs = seen.length
+    n.value = 3
+    t.equal(host.label, 'n2', 'a later write does not reach the prop')
+    t.equal(seen.length, runs, 'the effect in setup does not run again')
+    box.remove()
+})
+
+test('mount: dispose unbinds a component in a created host', t => {
+    const Wrap = wrapper('test-unbind-outer')
+    const { El, seen } = labelled('test-unbind-inner')
+    const box = liveBox()
+    const label = signal('one')
+    const dispose = mount(box, bhtml`<${Wrap}><${El} label=${label} /></${
+        Wrap}>`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    label.value = 'two'
+    t.equal(host.label, 'two', 'the prop follows before dispose')
+    dispose()
+    t.equal(host.label, 'two', 'the prop keeps its last value')
+    const runs = seen.length
+    label.value = 'three'
+    t.equal(host.label, 'two', 'a later write does not reach the prop')
+    t.equal(seen.length, runs, 'the effect in setup does not run again')
+    box.remove()
+})
+
+test('mount: after dispose a prop follows its attribute', t => {
+    const { El } = labelled('test-unbind-attr')
+    const box = liveBox()
+    const label = signal('one')
+    const dispose = mount(box, bhtml`<${El} label=${label} />`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    host.setAttribute('label', 'ignored')
+    t.equal(host.label, 'one', 'a bound prop ignores its attribute')
+    dispose()
+    host.setAttribute('label', 'attr')
+    t.equal(host.label, 'attr', 'the attribute reaches the prop')
+    box.remove()
+})
+
+test('mount: after dispose setup can write the prop', t => {
+    const { El, write } = labelled('test-unbind-write')
+    const box = liveBox()
+    const label = signal('one')
+    const dispose = mount(box, bhtml`<${El} label=${label} />`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    let threw = false
+    try { write('own') } catch { threw = true }
+    t.ok(threw, 'a write throws while the prop is bound')
+    dispose()
+    write('own')
+    t.equal(host.label, 'own', 'the write reaches the prop')
+    t.equal(label.value, 'one', 'the signal is not written')
+    box.remove()
+})
+
+test('mount: dispose unbinds a prop that the Host API shadows', t => {
+    const El = define('test-unbind-shadow')
+        .withProps(p => ({ label: p.string() }))
+        .render(() => '<i></i>')
+        .setup(ctx => ({
+            get label () { return ctx.props.label.value },
+        }))
+    const box = liveBox()
+    const label = signal('one')
+    const dispose = mount(box, bhtml`<${El} label=${label} />`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    label.value = 'two'
+    dispose()
+    label.value = 'three'
+    t.equal(host.label, 'two', 'the prop behind the getter is unbound')
+    box.remove()
+})
+
+test('mount: dispose leaves a prop that a later mount bound', t => {
+    const { El } = labelled('test-unbind-later')
+    const outer = liveBox()
+    const box = document.createElement('div')
+    outer.appendChild(box)
+    const first = signal('first')
+    const second = signal('second')
+    const dispose = mount(box, bhtml`<${El} label=${first} />`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    mount(outer, bhtml`<div><${El} label=${second} /></div>`)
+    dispose()
+    second.value = 'changed'
+    t.equal(host.label, 'changed', 'the later binding is kept')
+    outer.remove()
+})
+
+// A component whose `user` prop has no attribute to fall back on, so it is
+// `undefined` when unbound without its value. An effect in setup reads
+// through it, and records each value.
+function profile (tag:string, kind:'inner' | 'prop-only') {
+    type User = { name:string }
+    const seen:string[] = []
+    let fail = false
+    const El = define(tag)
+        .withProps(p => ({
+            user: kind === 'inner' ?
+                p.json<User | undefined>() :
+                p.prop<User | undefined>(undefined),
+            n: p.number(),
+        }), { inner: kind === 'inner' ? ['user'] : [] })
+        .render(() => '<i></i>')
+        .setup(ctx => {
+            ctx.effect(() => {
+                seen.push(ctx.props.user.value!.name)
+                if (!fail) return
+                fail = false
+                throw new Error('effect failed')
+            })
+        })
+    return { El, seen, failNext: () => { fail = true } }
+}
+
+for (const kind of ['inner', 'prop-only'] as const) {
+    for (const how of ['dispose', 'a dropped host'] as const) {
+        test(`mount: ${how} keeps the last value of an ${kind} prop`, t => {
+            const { El, seen } = profile(
+                `test-unbind-${kind}-${how === 'dispose' ? 'off' : 'drop'}`,
+                kind
+            )
+            const box = liveBox()
+            const user = signal({ name: 'a' })
+            const n = signal(1)
+            const open = signal(true)
+            const dispose = mount(box, bhtml`<div>${() => open.value &&
+                bhtml`<${El} user=${user} n=${n} />`}</div>`)
+            const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+            const last = { name: 'b' }
+            user.value = last
+            let caught:unknown
+            try {
+                if (how === 'dispose') dispose()
+                else open.value = false
+            } catch (err) {
+                caught = err
+            }
+            t.equal(caught, undefined, 'nothing throws')
+            t.equal(host.user, last, 'the prop keeps its last value')
+            t.ok(seen.slice(1).every(name => name === 'b'),
+                'the effect sees no other value')
+            user.value = { name: 'c' }
+            n.value = 2
+            t.equal(host.user, last, 'the prop is unbound')
+            t.equal(host.n, 1, 'so is the prop after it')
+            box.remove()
+        })
+    }
+}
+
+test('mount: an effect that throws on dispose leaves no prop bound', t => {
+    const { El, failNext } = profile('test-unbind-fail', 'inner')
+    const box = liveBox()
+    const user = signal({ name: 'a' })
+    const n = signal(1)
+    const dispose = mount(box, bhtml`<${El} user=${user} n=${n} /><${El}
+        user=${user} n=${n} />`)
+    const hosts = Array.from(
+        box.querySelectorAll(El.TAG)
+    ) as InstanceType<typeof El>[]
+    const last = user.value
+    failNext()
+    try { dispose() } catch { /* the effect's own error */ }
+    user.value = { name: 'b' }
+    n.value = 2
+    t.equal(hosts.length, 2, 'both hosts are there')
+    t.ok(hosts.every(x => x.user === last), 'every `user` is unbound')
+    t.ok(hosts.every(x => x.n === 1), 'every `n` is unbound')
+    box.remove()
+})
+
+test('host prop: a value assigned to a bound prop is all effects see',
+    t => {
+        const { El, seen } = labelled('test-unbind-assign')
+        const host = new El()
+        document.body.appendChild(host)
+        ;(host as any).label = signal('bound')
+        const runs = seen.length
+        host.label = 'plain'
+        t.deepEqual(seen.slice(runs), ['plain'], 'one run, with the value')
+        host.remove()
+    })
 
 test('mount: mounting twice on one container throws', t => {
     const box = document.createElement('div')
@@ -2998,6 +3493,139 @@ test('region: host markup untouched, children range updated', t => {
     box.remove()
 })
 
+test('region: a host created on a later run has live children', t => {
+    const Wrap = wrapper('test-region-kids')
+    const box = liveBox()
+    const open = signal(false)
+    const n = signal(1)
+    let runs = 0
+    let clicks = 0
+    mount(box, bhtml`<div>${() => {
+        runs++
+        return open.value && bhtml`<${Wrap}><button title=${n}
+            onclick=${() => { clicks++ }}>${n}</button></${Wrap}>`
+    }}</div>`)
+    open.value = true
+    const btn = box.querySelector('button')!
+    btn.click()
+    n.value = 2
+    t.equal(clicks, 1, 'the listener is called')
+    t.equal(btn.title, '2', 'the signal is followed')
+    t.equal(runs, 2, 'with no further run of the region')
+    open.value = false
+    btn.click()
+    t.equal(clicks, 1, 'the next run stops the listener')
+    box.remove()
+})
+
+test('region: a kept host given the same signal is not unbound', t => {
+    const { El, seen } = labelled('test-unbind-kept')
+    const box = liveBox()
+    const label = signal('one')
+    const n = signal(1)
+    mount(box, bhtml`<div>${() =>
+        bhtml`<${El} label=${label} data-n=${n.value} />`
+    }</div>`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    label.value = 'two'
+    const runs = seen.length
+    n.value = 2
+    t.equal(box.querySelector(El.TAG), host, 'the host is kept')
+    t.equal(seen.length, runs, 'the effect in setup does not run again')
+    label.value = 'three'
+    t.equal(host.label, 'three', 'the prop still follows the signal')
+    box.remove()
+})
+
+test('region: a dropped host stops following its signal', t => {
+    const { El, seen } = labelled('test-unbind-dropped')
+    const box = liveBox()
+    const label = signal('one')
+    const open = signal(true)
+    mount(box, bhtml`<div>${() =>
+        open.value && bhtml`<p><${El} label=${label} /></p>`
+    }</div>`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    label.value = 'two'
+    t.equal(host.label, 'two', 'the prop follows while the host is there')
+    open.value = false
+    t.equal(box.querySelector(El.TAG), null, 'the host is dropped')
+    const runs = seen.length
+    label.value = 'three'
+    t.equal(host.label, 'two', 'the prop keeps its last value')
+    t.equal(seen.length, runs, 'the effect in setup does not run again')
+    box.remove()
+})
+
+test('region: a host in a dropped inner region is unbound', t => {
+    const { El } = labelled('test-unbind-inner-region')
+    const box = liveBox()
+    const label = signal('one')
+    const open = signal(true)
+    mount(box, bhtml`<div>${() => open.value && bhtml`<p>${() =>
+        bhtml`<${El} label=${label} />`
+    }</p>`}</div>`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    open.value = false
+    label.value = 'two'
+    t.equal(host.label, 'one', 'the prop keeps its last value')
+    box.remove()
+})
+
+test('region: dropping a host does not subscribe the region to its signal',
+    t => {
+        const { El } = labelled('test-unbind-track')
+        const box = liveBox()
+        const label = signal('one')
+        const open = signal(true)
+        let runs = 0
+        mount(box, bhtml`<div>${() => {
+            runs++
+            return open.value && bhtml`<${El} label=${label} />`
+        }}</div>`)
+        open.value = false
+        t.equal(runs, 2, 'the region ran again')
+        label.value = 'two'
+        t.equal(runs, 2, 'the signal does not run the region')
+        box.remove()
+    })
+
+test('region: a host is dropped when its function can no longer read',
+    t => {
+        const El = define('test-unbind-throws')
+            .withProps(p => ({ label: p.string() }))
+            .render(() => '<i></i>')
+            .setup(() => {})
+        const box = liveBox()
+        const user = signal<{ name:string } | null>({ name: 'a' })
+        mount(box, bhtml`<div>${() => user.value &&
+            bhtml`<${El} label=${() => user.value!.name} />`
+        }</div>`)
+        const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+        user.value = null
+        t.equal(box.querySelector(El.TAG), null, 'the host is dropped')
+        user.value = { name: 'b' }
+        t.notEqual(host.label, 'b', 'the old host is unbound')
+        t.equal((box.querySelector(El.TAG) as typeof host).label, 'b',
+            'the new host is bound')
+        box.remove()
+    })
+
+test('region: dispose unbinds hosts after a run that threw', t => {
+    const { El } = labelled('test-unbind-threw')
+    const box = liveBox()
+    const label = signal('one')
+    const keys = signal(['a'])
+    const dispose = mount(box, bhtml`<div>${() => keys.value.map(k =>
+        bhtml`<p key=${k}><${El} label=${label} /></p>`)}</div>`)
+    const host = box.querySelector(El.TAG) as InstanceType<typeof El>
+    try { keys.value = ['b', 'b'] } catch { /* a duplicate key */ }
+    dispose()
+    label.value = 'two'
+    t.equal(host.label, 'one', 'the prop keeps its last value')
+    box.remove()
+})
+
 test('region: dispose stops region updates', t => {
     const box = document.createElement('div')
     const open = signal(false)
@@ -3198,6 +3826,27 @@ test('adopt: a conditional region adds and removes content', t => {
     t.equal(box.querySelector('p.c'), null, 'content removed')
     open.value = true
     t.ok(box.querySelector('p.c'), 'content added back')
+})
+
+test('adopt: an object with a t key is the text the server wrote', t => {
+    const box = adoptBox('<p><!--[-->[object Object]<!--]--></p>')
+    const before = allNodes(box)
+    const data = signal<unknown>(lookalike())
+    let dispose = () => {}
+    const warns = quietly(() => {
+        dispose = mount(box, bhtml`<p>${() => data.value}</p>`)
+    })
+    const after = allNodes(box)
+    t.equal(warns.length, 0, 'no adoption warning')
+    t.equal(after.length, before.length, 'no node was created')
+    t.ok(after.every((n, i) => n === before[i]), 'every node is kept')
+    data.value = bhtml`<b></b>`
+    t.ok(box.querySelector('p > b'), 'a later run makes an element')
+    data.value = lookalike()
+    t.equal(box.querySelector('b'), null, 'and removes it')
+    t.equal(box.querySelector('img'), null, 'with none for the object')
+    dispose()
+    box.remove()
 })
 
 test('adopt: a keyed list of hosts reorders with identity kept', t => {
@@ -3600,6 +4249,24 @@ test('adopt: an iframe does not reload', async t => {
     box.remove()
 })
 
+test('adopt: dispose unbinds a prop of the adopted host', t => {
+    const { El, seen } = labelled('test-unbind-adopted')
+    const box = adoptBox('<test-unbind-adopted label="one"><i></i>' +
+        '</test-unbind-adopted>')
+    const label = signal('one')
+    const host = box.firstElementChild as InstanceType<typeof El>
+    const dispose = mount(box, bhtml`<${El} label=${label} />`)
+    label.value = 'two'
+    t.equal(host.label, 'two', 'the prop follows before dispose')
+    dispose()
+    t.equal(host.label, 'two', 'the prop keeps its last value')
+    const runs = seen.length
+    label.value = 'three'
+    t.equal(host.label, 'two', 'a later write does not reach the prop')
+    t.equal(seen.length, runs, 'the effect in setup does not run again')
+    box.remove()
+})
+
 test('adopt: dispose stops updates and leaves the DOM', t => {
     const box = adoptBox('<div><!--[--><!--]--></div>')
     const open = signal(false)
@@ -3812,6 +4479,99 @@ test('mount: a signal attribute with an invalid name is never written',
         t.equal(p.getAttribute('data-ok'), 'yes', 'valid signal updates')
         t.ok(hasOnly(p), 'invalid names never written')
     })
+
+// An attribute whose name starts with `on` is never written
+
+const ON_KEYS = { onerror: 'go()', OnClick: 'go()', ONLOAD: true, only: 'x' }
+
+test('mount: a string on attribute is never written', t => {
+    const attrs = { ...ON_KEYS, 'data-ok': 'yes' }
+    const box = document.createElement('div')
+    mount(box, bhtml`<div ...${attrs}></div>`)
+    t.ok(hasOnly(box.firstElementChild!), 'create: only the other name')
+
+    const n = signal(1)
+    const patched = document.createElement('div')
+    mount(patched, bhtml`<section>${() => n.value === 1 ?
+        bhtml`<div></div>` :
+        bhtml`<div ...${attrs}></div>`
+    }</section>`)
+    const first = patched.querySelector('div')!
+    n.value = 2
+    t.equal(patched.querySelector('div'), first, 'the element is kept')
+    t.ok(hasOnly(first), 'patch: only the other name')
+})
+
+test('mount: a signal in an on attribute is neither written nor bound',
+    t => {
+        const v = signal<unknown>('go()')
+        let calls = 0
+        const attrs = { onclick: v, OnClick: v, 'data-ok': 'yes' }
+        const box = document.createElement('div')
+        mount(box, bhtml`<button ...${attrs}></button>`)
+        const button = box.querySelector('button')!
+        t.ok(hasOnly(button), 'create: only the other name')
+        v.value = () => { calls++ }
+        t.ok(hasOnly(button), 'nothing is written when the signal changes')
+        button.click()
+        t.equal(calls, 0, 'a function in the signal is not a listener')
+
+        const adopted = adoptBox('<button data-ok="yes"></button>')
+        mount(adopted, bhtml`<button ...${attrs}></button>`)
+        v.value = 'other()'
+        t.ok(hasOnly(adopted.querySelector('button')!),
+            'adopt: only the other name')
+        adopted.remove()
+    })
+
+test('mount: a host gets no on attribute', t => {
+    let seen:Record<string, string> | undefined
+    const Kept = define('test-mount-onattr')
+        .render(({ attrs }) => { seen = attrs; return bhtml`<i></i>` })
+        .setup(() => {})
+    const attrs = {
+        ...ON_KEYS,
+        onfocus: signal('go()'),
+        'data-ok': 'yes',
+    }
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    mount(box, bhtml`<${Kept} ...${attrs} />`)
+    t.ok(hasOnly(box.firstElementChild!), 'only the other name')
+    t.deepEqual(seen, { 'data-ok': 'yes' }, 'render was not given the rest')
+    box.remove()
+})
+
+test('mount: a function binds a listener whatever the case of `on`', t => {
+    const Kept = define('test-mount-oncase')
+        .render(() => bhtml`<i></i>`)
+        .setup(() => {})
+    const box = document.createElement('div')
+    const heard:string[] = []
+    const on = { ONping: (ev:Event) => { heard.push(ev.type) } }
+    mount(box, bhtml`<div><p ...${on}></p><${Kept} ...${on} /></div>`)
+    for (const el of [box.querySelector('p')!, box.querySelector(Kept.TAG)!]) {
+        t.equal(el.getAttributeNames().length, 0, 'no attribute')
+        el.dispatchEvent(new CustomEvent('ping'))
+    }
+    t.deepEqual(heard, ['ping', 'ping'], 'plain element and host')
+})
+
+test('mount: a thunk still binds a declared prop named On...', t => {
+    const Kept = define('test-mount-onprop')
+        .withProps(p => ({ OnAir: p.string() }))
+        .render(() => bhtml`<i></i>`)
+        .setup(() => {})
+    const v = signal('a')
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    mount(box, bhtml`<${Kept} OnAir=${() => v.value} />`)
+    const host = box.firstElementChild as InstanceType<typeof Kept>
+    t.equal(host.OnAir, 'a', 'first value')
+    v.value = 'b'
+    t.equal(host.OnAir, 'b', 'follows the thunk')
+    box.remove()
+})
 
 test('parity table: browser String() matches the expected HTML', t => {
     for (const c of parityCases) {
@@ -5532,5 +6292,132 @@ test('reflect: a prop not listed never writes an attribute', t => {
     bindProp(host, 'size', signal(7))
     t.equal(host.hasAttribute('size'), false, 'no attribute written')
     t.equal(host.size, 7, 'prop still follows the value')
+    host.remove()
+})
+
+// Mixed-case prop names (ADR-018): an HTML page reports the change of a
+// `maxLen` attribute as `maxlen`
+
+test('mixed-case: setAttribute with the declared name', t => {
+    const El = define('test-mixed-declared')
+        .withProps(p => ({ maxLen: p.number() }))
+        .setup(() => {})
+    const box = document.createElement('div')
+    box.innerHTML = `<${El.TAG} maxLen="1"></${El.TAG}>`
+    document.body.appendChild(box)
+    const host = box.firstElementChild as InstanceType<typeof El>
+    t.equal(host.maxLen, 1, 'first read')
+    host.setAttribute('maxLen', '5')
+    t.equal(host.maxLen, 5, 'the change reached the prop')
+    box.remove()
+})
+
+test('mixed-case: setAttribute with the lower-case name', t => {
+    const El = define('test-mixed-lower')
+        .withProps(p => ({ maxLen: p.number() }))
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    host.setAttribute('maxLen', '1')
+    document.body.appendChild(host)
+    host.setAttribute('maxlen', '6')
+    t.equal(host.maxLen, 6, 'the change reached the prop')
+    host.remove()
+})
+
+test('mixed-case: removeAttribute writes the absent value', t => {
+    const El = define('test-mixed-remove')
+        .withProps(p => ({ maxLen: p.number(), isOpen: p.boolean() }))
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    host.setAttribute('maxLen', '1')
+    host.setAttribute('isOpen', '')
+    document.body.appendChild(host)
+    t.equal(host.isOpen, true, 'first read')
+    host.removeAttribute('maxLen')
+    t.ok(Number.isNaN(host.maxLen), 'number prop is absent')
+    host.toggleAttribute('isOpen')
+    t.equal(host.isOpen, false, 'boolean prop is absent')
+    host.remove()
+})
+
+test('mixed-case: a host given the attribute once connected', t => {
+    const El = define('test-mixed-late')
+        .withProps(p => ({ maxLen: p.number() }))
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    document.body.appendChild(host)
+    t.ok(Number.isNaN(host.maxLen), 'absent at connect')
+    host.setAttribute('maxLen', '9')
+    t.equal(host.maxLen, 9, 'coerced value')
+    host.remove()
+})
+
+test('mixed-case: an effect in setup re-runs on the change', t => {
+    const seen:number[] = []
+    const El = define('test-mixed-effect')
+        .withProps(p => ({ maxLen: p.number() }))
+        .setup(ctx => {
+            ctx.effect(() => { seen.push(ctx.props.maxLen.value) })
+        })
+    const host = document.createElement(El.TAG)
+    host.setAttribute('maxLen', '1')
+    document.body.appendChild(host)
+    host.setAttribute('maxLen', '2')
+    t.deepEqual(seen, [1, 2], 'one run per value')
+    host.remove()
+})
+
+test('mixed-case: an inner prop leaves no attribute on the host', t => {
+    const El = define('test-mixed-inner')
+        .withProps(p => ({ innerId: p.string() }), { inner: ['innerId'] })
+        .setup(() => {})
+    const box = document.createElement('div')
+    box.innerHTML = `<${El.TAG} innerId="a"></${El.TAG}>`
+    document.body.appendChild(box)
+    const host = box.firstElementChild as InstanceType<typeof El>
+    t.equal(host.hasAttribute('innerId'), false, 'removed at upgrade')
+    t.equal(host.innerId, 'a', 'prop has the value')
+    host.setAttribute('innerId', 'b')
+    t.equal(host.hasAttribute('innerId'), false, 'removed after a change')
+    t.equal(host.innerId, 'b', 'prop took the new value')
+    box.remove()
+})
+
+test('mixed-case: a bound prop ignores the attribute', t => {
+    const El = define('test-mixed-bound')
+        .withProps(p => ({ maxLen: p.number() }))
+        .setup(() => {})
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    document.body.appendChild(host)
+    const s = signal(3)
+    bindProp(host, 'maxLen', s)
+    host.setAttribute('maxLen', '8')
+    t.equal(host.maxLen, 3, 'bound value is kept')
+    t.equal(s.value, 3, 'the signal is not written')
+    s.value = 4
+    t.equal(host.maxLen, 4, 'still bound')
+    host.remove()
+})
+
+test('mixed-case: a reflected prop and its attribute stay in step', t => {
+    const seen:number[] = []
+    const El = define('test-mixed-reflect')
+        .withProps(p => ({ maxLen: p.number() }), { reflect: ['maxLen'] })
+        .setup(ctx => {
+            ctx.effect(() => { seen.push(ctx.props.maxLen.value) })
+        })
+    const host = document.createElement(El.TAG) as InstanceType<typeof El>
+    host.setAttribute('maxLen', '1')
+    document.body.appendChild(host)
+    host.setAttribute('maxLen', '2')
+    t.equal(host.maxLen, 2, 'prop follows the attribute')
+    t.equal(host.getAttribute('maxLen'), '2', 'attribute is kept')
+    host.maxLen = 3
+    t.equal(host.getAttribute('maxLen'), '3', 'attribute follows the prop')
+    t.equal(host.maxLen, 3, 'prop is kept')
+    host.removeAttribute('maxLen')
+    t.ok(Number.isNaN(host.maxLen), 'removal writes the absent value')
+    t.equal(host.hasAttribute('maxLen'), false, 'attribute stays removed')
+    t.deepEqual(seen, [1, 2, 3, NaN], 'one run per value')
     host.remove()
 })

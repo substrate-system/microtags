@@ -30,7 +30,9 @@ export default [
         // 5.02 kB with emitted events cancelable by default (ADR-020);
         // 5.04 kB with host `on` and `off` (ADR-020); 5.04 kB with the
         // wildcard hook (ADR-020), about 95 B paid for by shorter
-        // equivalent forms elsewhere in core
+        // equivalent forms elsewhere in core; 5.03 kB following a
+        // mixed-case attribute after the first read (ADR-018), paid
+        // for by dropping a second list of prop names
         limit: '5.05 kB',
     },
     {
@@ -50,7 +52,10 @@ export default [
         // 3.58 kB with declared events (ADR-020); 3.58 kB with emitted
         // events cancelable by default (ADR-020); 3.6 kB with host
         // `on` and `off` (ADR-020); 3.59 kB with the wildcard hook and
-        // the shorter forms that pay for it (ADR-020)
+        // the shorter forms that pay for it (ADR-020); 3.59 kB
+        // following a mixed-case attribute after the first read
+        // (ADR-018); 3.6 kB writing a prop before it is unbound
+        // (ADR-007)
         limit: '3.6 kB',
     },
     {
@@ -79,8 +84,15 @@ export default [
         // merged with the inert HTML document parse (ADR-018), rounded
         // up to the next 0.05 kB; 5.55 kB with own keys only
         // read as declared props; 5.57 kB with `on<key>` on a host
-        // listening for a declared event (ADR-020)
-        limit: '5.6 kB',
+        // listening for a declared event (ADR-020); 5.57 kB with no
+        // attribute written under an `on` name (ADR-021); 5.55 kB with
+        // an object read as an element only when `h` made it (ADR-021);
+        // 5.52 kB with a created host's children bound (ADR-007);
+        // 5.58 kB with bound props released on dispose (ADR-007);
+        // 5.6 kB with each release run even if one throws (ADR-007);
+        // 5.62 kB with regions marked in a created host's children
+        // (ADR-007), rounded up to the next 0.05 kB
+        limit: '5.65 kB',
     },
     {
         name: 'microtags/wildcard',
@@ -115,8 +127,19 @@ export default [
         // 9.46 kB merged with host `on` and `off` (ADR-020); 9.53 kB
         // merged with `on<key>` on a host, rounded up to the next
         // 0.05 kB; 9.54 kB with the wildcard hook (ADR-020); 9.64 kB
-        // with wildcard support built in and `mitt` inlined (ADR-020)
-        limit: '9.65 kB',
+        // with wildcard support built in and `mitt` inlined (ADR-020);
+        // 9.64 kB following a mixed-case attribute after the first
+        // read (ADR-018); 9.63 kB with no attribute written under an
+        // `on` name (ADR-021); 9.64 kB with an object read as an
+        // element only when `h` made it (ADR-021); 9.63 kB
+        // with a new element updated for an `undefined` item; 9.61 kB
+        // with a null JSON prop rendered as `null`; 9.6 kB with a
+        // created host's children bound (ADR-007); 9.65 kB with bound
+        // props released on dispose (ADR-007); 9.68 kB with a prop
+        // written before it is unbound, each release run even if one
+        // throws, and regions marked in a created host's children
+        // (ADR-007), rounded up to the next 0.05 kB
+        limit: '9.7 kB',
     },
     {
         name: 'microtags/bundle/preact',
@@ -133,7 +156,18 @@ export default [
         // 9.53 kB merged with host `on` and `off` (ADR-020); 9.56 kB
         // merged with `on<key>` on a host, rounded up to the next
         // 0.05 kB; 9.57 kB with the wildcard hook (ADR-020); 9.67 kB
-        // with wildcard support built in and `mitt` inlined (ADR-020)
+        // with wildcard support built in and `mitt` inlined (ADR-020);
+        // 9.67 kB following a mixed-case attribute after the first
+        // read (ADR-018); 9.68 kB with no attribute written under an
+        // `on` name (ADR-021); 9.64 kB with an object read as an
+        // element only when `h` made it (ADR-021); 9.64 kB
+        // with a new element updated for an `undefined` item; 9.64 kB
+        // with a null JSON prop rendered as `null`; 9.61 kB with a
+        // created host's children bound (ADR-007); 9.68 kB with bound
+        // props released on dispose (ADR-007); 9.7 kB with a prop
+        // written before it is unbound, each release run even if one
+        // throws, and regions marked in a created host's children
+        // (ADR-007)
         limit: '9.7 kB',
     },
     {

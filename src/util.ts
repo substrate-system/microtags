@@ -55,6 +55,26 @@ export function runAll (fns:(() => void)[]):void {
     if (caught) throw firstError
 }
 
+// This entry imports nothing, so it holds its own copy of the escape.
+// `_escAttr` and `toAttributes` are arrow functions so that core, which
+// shares this module, does not ship them: esbuild cannot drop a function
+// declaration here under `--keep-names`.
+const _esc:Record<string, string> = {
+    '&': '&amp;',
+    '"': '&quot;',
+    "'": '&#39;',
+    '<': '&lt;',
+    '>': '&gt;',
+}
+const _escAttr = (s:string):string => {
+    return s.replace(/[&"'<>]/g, c => _esc[c])
+}
+
+// The attribute name rule. It refuses a name that starts with `on`, which
+// would be an event handler. `src/htm.ts`, `src/htm.browser.ts` and
+// `src/render-support.ts` each hold a copy; all four must stay identical.
+const _ATTR = /^(?!on)[a-z_:][-\w:.]*$/i
+
 /**
  * Attribute values for `toAttributes`. Falsy values are omitted, `true`
  * writes the bare name, and an array is joined with spaces.
@@ -63,15 +83,17 @@ export type Attrs = Record<string, undefined|null|string|number|boolean|(string|
 
 /**
  * Transform an object into an HTML attributes string. The object should be
- * like `{ attributeName: value }`.
+ * like `{ attributeName: value }`. Values are escaped. A name that is not
+ * a valid attribute name, or that starts with `on` in any letter case, is
+ * skipped.
  *
  * @param {Attrs} attrs An object for the attributes.
  * @returns {string} A string suitable for use as HTML attributes.
  */
-export function toAttributes (attrs:Attrs):string {
+export const toAttributes = (attrs:Attrs):string => {
     return Object.keys(attrs).reduce((acc, k) => {
         const value = attrs[k]
-        if (!value) return acc
+        if (!value || !_ATTR.test(k)) return acc
 
         if (typeof value === 'boolean') {
             if (value) return (acc + ` ${k}`).trim()
@@ -79,9 +101,9 @@ export function toAttributes (attrs:Attrs):string {
         }
 
         if (Array.isArray(value)) {
-            return (acc + ` ${k}="${value.join(' ')}"`)
+            return (acc + ` ${k}="${_escAttr(value.join(' '))}"`)
         }
 
-        return (acc + ` ${k}="${value}"`).trim()
+        return (acc + ` ${k}="${_escAttr(String(value))}"`).trim()
     }, '')
 }

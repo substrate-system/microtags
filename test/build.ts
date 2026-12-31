@@ -102,6 +102,222 @@ const El = d('my-el')
         'no .render() call with an aliased generic define')
 })
 
+/**
+ * The first argument, as written, of the root call of each chain that
+ * still has a `.render(` call. It tells an inner chain from the
+ * module's own, whatever the root is named.
+ */
+function renderedTags (code:string):string[] {
+    const sf = ts.createSourceFile(
+        'test.ts', code, ts.ScriptTarget.Latest, true
+    )
+    const tags:string[] = []
+    function visit (node:ts.Node) {
+        if (
+            ts.isCallExpression(node) &&
+            ts.isPropertyAccessExpression(node.expression) &&
+            node.expression.name.text === 'render'
+        ) {
+            let root:ts.Node = node
+            while (
+                ts.isCallExpression(root) &&
+                ts.isPropertyAccessExpression(root.expression)
+            ) {
+                root = root.expression.expression
+            }
+            if (ts.isCallExpression(root)) {
+                tags.push(root.arguments[0].getText())
+            }
+        }
+        ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    return tags
+}
+
+const INNER = `define('x-inner')
+        .render(() => '<p>in</p>')
+        .setup(() => {})`
+
+// A module with a chain of its own, rooted at the import, and `body`.
+function withOwnChain (body:string):string {
+    return `import { define } from 'microtags'
+export const El = define('x-own')
+    .render(() => '<p>own</p>')
+    .setup(() => {})
+${body}
+`
+}
+
+/** Sources whose inner chain is rooted at a local binding. */
+const LOCAL_DEFINES:Record<string, string> = {
+    'a parameter': `export function make (define) {
+    return ${INNER}
+}`,
+    'an arrow function parameter':
+        `export const make = (define) => ${INNER}`,
+    'a parameter, in a later default value':
+        `export function make (define, El = ${INNER}) {}`,
+    'a destructured parameter': `export function make ({ define }) {
+    return ${INNER}
+}`,
+    'a nested destructured parameter':
+        `export function make ({ a: [, { b: define = null }] }) {
+    return ${INNER}
+}`,
+    'a const above it': `export function make (other) {
+    const define = other
+    return ${INNER}
+}`,
+    'a const below it': `export function make (other) {
+    const El = () => ${INNER}
+    const define = other
+    return El
+}`,
+    'a destructured let': `export function make (other) {
+    let { define } = other
+    return ${INNER}
+}`,
+    'a const in a class static block': `export class A {
+    static { const define = other; ${INNER} }
+}`,
+    'a const in a switch case': `export function make (other) {
+    switch (other) {
+        case 1: const define = other
+        default: return ${INNER}
+    }
+}`,
+    'a for loop variable': `for (let define = other; ;) {
+    ${INNER}
+}`,
+    'a for...of variable': `for (const define of others) {
+    ${INNER}
+}`,
+    'a var in a nested block': `export function make (other) {
+    if (other) { for (var define of other) {} }
+    return ${INNER}
+}`,
+    'a nested function declaration': `export function make () {
+    return ${INNER}
+    function define () {}
+}`,
+    'a nested class declaration': `export function make () {
+    class define {}
+    return ${INNER}
+}`,
+    'the name of a function expression':
+        `export const make = function define () {
+    return ${INNER}
+}`,
+    'the name of a class expression': `export const A = class define {
+    El = ${INNER}
+}`,
+    'a catch binding': `try { other() } catch (define) {
+    ${INNER}
+}`,
+    'a destructured catch binding':
+        `try { other() } catch ({ define }) {
+    ${INNER}
+}`,
+}
+
+for (const [name, body] of Object.entries(LOCAL_DEFINES)) {
+    test(`strip: a chain rooted at ${name} is left alone`, t => {
+        const input = withOwnChain(body)
+        const { code } = transform(input)
+        t.deepEqual(renderedTags(code), ["'x-inner'"],
+            'only the inner .render() call stays')
+        t.ok(code.includes(body), 'the inner chain is unchanged')
+        t.equal(code.split('\n').length, input.split('\n').length,
+            'the line count is unchanged')
+    })
+}
+
+/** Sources whose inner chain is rooted at the import. */
+const IMPORTED_DEFINES:Record<string, string> = {
+    'a function whose parameter has another name':
+        `export function make (other) {
+    return ${INNER}
+}`,
+    'a function that renames a destructured define':
+        `export function make ({ define: other }) {
+    return ${INNER}
+}`,
+    'a function beside one with a define parameter':
+        `export function first (define) {}
+export function make () {
+    return ${INNER}
+}`,
+    'a function with a const define in an inner block':
+        `export function make (other) {
+    { const define = other }
+    return ${INNER}
+}`,
+    'a function with a var define in an inner function':
+        `export function make (other) {
+    function inner () { var define = other }
+    return ${INNER}
+}`,
+    'a default value, beside a var define in the body':
+        `export function make (El = ${INNER}) {
+    var define = El
+}`,
+    'the try block beside a catch binding': `try {
+    ${INNER}
+} catch (define) {}`,
+}
+
+for (const [name, body] of Object.entries(IMPORTED_DEFINES)) {
+    test(`strip: an imported define in ${name} is stripped`, t => {
+        const input = withOwnChain(body)
+        const { code, warnings } = transform(input)
+        t.deepEqual(renderedTags(code), [], 'no .render() call stays')
+        t.equal(warnings.length, 0, 'no warnings')
+        t.equal(code.split('\n').length, input.split('\n').length,
+            'the line count is unchanged')
+    })
+}
+
+test('strip: a local binding shadows the alias, not define', t => {
+    const input = `import { define as d } from 'microtags'
+export const El = d('x-own').render(() => '').setup(() => {})
+export function shadowed (d) {
+    return d('x-inner').render(() => '').setup(() => {})
+}
+export function notShadowed (define) {
+    return d('x-other').render(() => '').setup(() => {})
+}
+`
+    const { code } = transform(input)
+    t.deepEqual(renderedTags(code), ["'x-inner'"],
+        'only the chain rooted at the local d keeps its .render()')
+    t.equal(code.split('\n').length, input.split('\n').length,
+        'the line count is unchanged')
+})
+
+test('warning: a chain rooted at a local define is outside-chain', t => {
+    const input = withOwnChain(`export function make (define, tag) {
+    return define(tag).render(() => '').setup(() => {})
+}`)
+    const { code, warnings } = transform(input, { keep: ['x-kept'] })
+    t.deepEqual(renderedTags(code), ['tag'], 'the inner call stays')
+    t.deepEqual(warnings.map(w => [w.kind, w.line]),
+        [['outside-chain', 6]],
+        'one warning, with the line of the inner chain')
+})
+
+test('support: client:true on a local define adds no import', t => {
+    const input = withOwnChain(`export function make (define) {
+    return define('x-inner')
+        .render(() => '', { client: true })
+        .setup(() => {})
+}`)
+    const { code } = transform(input)
+    t.deepEqual(renderedTags(code), ["'x-inner'"], 'the inner call stays')
+    t.ok(!hasImportFrom(code, 'microtags/render-support'),
+        'no support import')
+})
+
 test('keep: generic client:true link keeps render and adds support', t => {
     const input = `import { define } from 'microtags/generic'
 const El = define('my-el')
@@ -316,6 +532,45 @@ function hasImportFrom (
     return found
 }
 
+// The import clause of the first import of a module in `code`.
+function importClauseOf (
+    code:string, moduleSpecifier:string
+):ts.ImportClause|undefined {
+    const sf = ts.createSourceFile(
+        'test.ts', code, ts.ScriptTarget.Latest, true
+    )
+    for (const node of sf.statements) {
+        if (
+            ts.isImportDeclaration(node) &&
+            ts.isStringLiteral(node.moduleSpecifier) &&
+            node.moduleSpecifier.text === moduleSpecifier
+        ) {
+            return node.importClause
+        }
+    }
+}
+
+function defaultImportOf (
+    code:string, moduleSpecifier:string
+):string|undefined {
+    return importClauseOf(code, moduleSpecifier)?.name?.text
+}
+
+function namespaceImportOf (
+    code:string, moduleSpecifier:string
+):string|undefined {
+    const nb = importClauseOf(code, moduleSpecifier)?.namedBindings
+    return nb && ts.isNamespaceImport(nb) ? nb.name.text : undefined
+}
+
+function syntaxErrorsIn (code:string):number {
+    const { diagnostics } = ts.transpileModule(code, {
+        reportDiagnostics: true,
+        compilerOptions: { target: ts.ScriptTarget.Latest },
+    })
+    return diagnostics!.length
+}
+
 function hasTopLevelDeclaration (
     code:string, name:string
 ):boolean {
@@ -523,6 +778,162 @@ console.log(El)
         'line count preserved after cascade')
 })
 
+// `imported` is the import clause under test. The render link is
+// stripped, so a binding used only in `render` is dead.
+function moduleImporting (
+    imported:string, uses:{ render:string, setup:string }
+):string {
+    return `import { define } from 'microtags'
+import ${imported} from './format.js'
+const El = define('my-el')
+    .render(() => ${uses.render})
+    .setup(() => { ${uses.setup} })
+console.log(El)
+`
+}
+
+test('cascade: live default beside dead named bindings', t => {
+    const input = moduleImporting('format, { serverOnly, other }', {
+        render: 'serverOnly(other)',
+        setup: "format('x')",
+    })
+    const { code } = transform(input, { cascade: true })
+    t.equal(defaultImportOf(code, './format.js'), 'format',
+        'the default import stays')
+    t.ok(!hasImportSpecifier(code, 'serverOnly'), 'serverOnly is removed')
+    t.ok(!hasImportSpecifier(code, 'other'), 'other is removed')
+    t.equal(syntaxErrorsIn(code), 0, 'the output parses')
+})
+
+test('cascade: trimming named bindings keeps the line count', t => {
+    const input = moduleImporting('format, {\n    serverOnly,\n    other\n}', {
+        render: 'serverOnly(other)',
+        setup: "format('x')",
+    })
+    const { code } = transform(input, { cascade: true })
+    t.equal(defaultImportOf(code, './format.js'), 'format',
+        'the default import stays')
+    t.ok(!hasImportSpecifier(code, 'serverOnly'), 'serverOnly is removed')
+    t.equal(code.split('\n').length, input.split('\n').length,
+        'line count is preserved')
+    t.equal(syntaxErrorsIn(code), 0, 'the output parses')
+})
+
+// Named imports in which only `live` (and `last`) are used by `setup`.
+// Each lists the names cascade must leave.
+const TRIMMED_IMPORTS:Record<string, string[]> = {
+    '{live, a, b}': ['live'],
+    '{live,a,b}': ['live'],
+    '{live, a, b,}': ['live'],
+    '{live, a, b, c}': ['live'],
+    'd, {live, a, b}': ['live'],
+    '{a, b, live}': ['live'],
+    '{a, live, b, c}': ['live'],
+    '{live, a, b, last}': ['live', 'last'],
+    '{a, live, b, last, c}': ['live', 'last'],
+    '{live, x as a, type b}': ['live'],
+    '{\n    live,\n    a,\n    b\n}': ['live'],
+    '{live,\n    a,\n    b}': ['live'],
+    '{live, a /* one */, b /* two */}': ['live'],
+}
+
+test('cascade: dead names are trimmed wherever they stand', t => {
+    for (const [imported, names] of Object.entries(TRIMMED_IMPORTS)) {
+        const input = moduleImporting(imported, {
+            render: 'a(b, c, d)',
+            setup: `use(${names})`,
+        })
+        const { code } = transform(input, { cascade: true })
+        const label = JSON.stringify(imported)
+        t.equal(syntaxErrorsIn(code), 0, `${label}: the output parses`)
+        const nb = importClauseOf(code, './format.js')?.namedBindings
+        t.deepEqual(
+            nb && ts.isNamedImports(nb) ?
+                nb.elements.map(el => el.name.text) :
+                [],
+            names,
+            `${label}: the live names stay`
+        )
+        t.equal(code.split('\n').length, input.split('\n').length,
+            `${label}: line count is preserved`)
+    }
+})
+
+test('cascade: dead default and dead named bindings are removed', t => {
+    const input = moduleImporting('format, { serverOnly }', {
+        render: 'format(serverOnly)',
+        setup: '',
+    })
+    const { code } = transform(input, { cascade: true })
+    t.ok(!hasImportFrom(code, './format.js'), 'the import is removed')
+})
+
+test('cascade: dead default beside a live namespace binding', t => {
+    const input = moduleImporting('d, * as ns', {
+        render: 'd()',
+        setup: 'ns.format()',
+    })
+    const { code } = transform(input, { cascade: true })
+    t.equal(namespaceImportOf(code, './format.js'), 'ns',
+        'the namespace import stays')
+    t.equal(syntaxErrorsIn(code), 0, 'the output parses')
+})
+
+test('cascade: live default beside a dead namespace binding', t => {
+    const input = moduleImporting('d,\n    * as ns', {
+        render: 'ns.format()',
+        setup: 'd()',
+    })
+    const { code } = transform(input, { cascade: true })
+    t.equal(defaultImportOf(code, './format.js'), 'd',
+        'the default import stays')
+    t.equal(namespaceImportOf(code, './format.js'), undefined,
+        'the namespace binding is removed')
+    t.equal(syntaxErrorsIn(code), 0, 'the output parses')
+    t.equal(code.split('\n').length, input.split('\n').length,
+        'line count is preserved')
+})
+
+test('cascade: live default and namespace bindings stay', t => {
+    const input = moduleImporting('d, * as ns', {
+        render: 'd()',
+        setup: 'd(ns)',
+    })
+    const { code } = transform(input, { cascade: true })
+    t.ok(code.includes("import d, * as ns from './format.js'"),
+        'the import stays as written')
+})
+
+test('cascade: dead default and namespace bindings are removed', t => {
+    const input = moduleImporting('d, * as ns', {
+        render: 'd(ns)',
+        setup: '',
+    })
+    const { code } = transform(input, { cascade: true })
+    t.ok(!hasImportFrom(code, './format.js'), 'the import is removed')
+})
+
+test('cascade off: default and namespace imports remain', t => {
+    const imports = [
+        'format, { serverOnly }',
+        'format, {\n    serverOnly\n}',
+        'format, * as serverOnly',
+    ]
+    const uses = [
+        { render: 'serverOnly', setup: 'format()' },
+        { render: 'format()', setup: 'serverOnly' },
+        { render: 'format(serverOnly)', setup: '' },
+        { render: '1', setup: 'format(serverOnly)' },
+    ]
+    for (const imported of imports) {
+        for (const use of uses) {
+            const { code } = transform(moduleImporting(imported, use))
+            t.ok(code.includes(`import ${imported} from './format.js'`),
+                'the import stays as written')
+        }
+    }
+})
+
 test('cascade off: dead imports remain', t => {
     const input = `
 import { define } from 'microtags'
@@ -603,6 +1014,100 @@ test('support: all links stripped adds no support import', t => {
     const cascaded = transform(strippedInput, { cascade: true }).code
     t.equal(countImportsFrom(cascaded, SUPPORT), 0,
         'no support import after cascade')
+})
+
+const unusedSupport = "import { register } from 'microtags/render-support'\n"
+
+test('support: an unused import cascade removes is put back', t => {
+    const code = transform(unusedSupport + keptInput, {
+        cascade: true,
+    }).code
+    t.equal(countImportsFrom(code, SUPPORT), 1, 'one support import')
+    const again = transform(code, { cascade: true }).code
+    t.equal(countImportsFrom(again, SUPPORT), 1, 'no second import')
+})
+
+test('support: no line moves when cascade removes the import', t => {
+    const code = transform(unusedSupport + keptInput, {
+        cascade: true,
+    }).code
+    // The removed import leaves an empty line in its place.
+    t.equal(code, `\n${keptInput}\nimport '${SUPPORT}'\n`,
+        'the import is appended after the lines of the source')
+})
+
+test('support: without cascade an unused import is enough', t => {
+    const input = unusedSupport + keptInput
+    t.equal(transform(input).code, input, 'the source is unchanged')
+})
+
+test('support: an import that setup uses is enough', t => {
+    const input = unusedSupport +
+        keptInput.replace('.setup(() => {})', '.setup(() => { register() })')
+    const code = transform(input, { cascade: true }).code
+    t.equal(code, input, 'the source is unchanged')
+    t.equal(countImportsFrom(code, SUPPORT), 1, 'one support import')
+})
+
+// Bundlers erase these, so none of them loads the module.
+const TYPE_ONLY_IMPORTS = [
+    'import type { renderParts }',
+    'import type * as support',
+    'import { type renderParts }',
+    'import { type renderParts, type register }',
+]
+
+test('support: a type-only import is not enough', t => {
+    for (const imported of TYPE_ONLY_IMPORTS) {
+        const input = `${imported} from '${SUPPORT}'\n${keptInput}`
+        const { code } = transform(input)
+        t.equal(code, `${input}\nimport '${SUPPORT}'\n`,
+            `the import is appended beside ${imported}`)
+        t.equal(transform(code).code, code, 'no second import')
+    }
+})
+
+test('support: a type-only import still in use is not enough', t => {
+    const input = `import type { renderParts } from '${SUPPORT}'
+${keptInput}export type Parts = typeof renderParts
+`
+    const { code } = transform(input, { cascade: true })
+    t.equal(code, `${input}\nimport '${SUPPORT}'\n`,
+        'the import is appended')
+})
+
+test('support: a value beside a type in one import is enough', t => {
+    const input = "import { type renderParts, register } from '" +
+        `${SUPPORT}'\n${keptInput}`
+    t.equal(transform(input).code, input, 'the source is unchanged')
+})
+
+test('support: stripped links do not put the import back', t => {
+    const code = transform(unusedSupport + strippedInput, {
+        cascade: true,
+    }).code
+    t.equal(countImportsFrom(code, SUPPORT), 0, 'no support import')
+})
+
+const deadKept = `const Dead = define('x-dead')
+    .render(() => '', { client: true })
+    .setup(() => {})
+`
+
+test('support: no import when cascade removes the only kept link', t => {
+    const input = "import { define } from 'microtags'\n" +
+        `${deadKept}export const x = 1\n`
+    const { code } = transform(input, { cascade: true })
+    t.ok(!hasTopLevelDeclaration(code, 'Dead'), 'the component is removed')
+    t.equal(countImportsFrom(code, SUPPORT), 0, 'no support import')
+    t.equal(countImportsFrom(transform(input).code, SUPPORT), 1,
+        'the link stays with cascade off, and so does its import')
+})
+
+test('support: one kept link left after cascade adds the import', t => {
+    const { code } = transform(keptInput + deadKept, { cascade: true })
+    t.ok(!hasTopLevelDeclaration(code, 'Dead'), 'the dead one is removed')
+    t.equal(countImportsFrom(code, SUPPORT), 1, 'one support import')
 })
 
 test('support: a module with no define adds no import', t => {

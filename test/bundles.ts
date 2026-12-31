@@ -6,6 +6,7 @@
 // bundling renamed or dropped fails as stale instead of passing.
 import { test } from '@substrate-system/tapzero'
 import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import { execFile } from 'node:child_process'
 
@@ -203,8 +204,14 @@ function loadCjs (file:string, setup:string):Promise<string> {
     const code = `${setup}
         const names = Object.keys(require(${JSON.stringify(file)}))
         process.stdout.write(JSON.stringify(names))`
+    return runNode(['-e', code])
+}
+
+// Resolves to what the process prints, or to its error, which holds
+// what it wrote to stderr.
+function runNode (args:string[]):Promise<string> {
     return new Promise(resolve => {
-        execFile('node', ['-e', code], (err, stdout) => {
+        execFile('node', args, (err, stdout) => {
             resolve(err ? err.message : stdout)
         })
     })
@@ -230,5 +237,57 @@ test('CommonJS entries load beside an inherited key', async t => {
             t.equal(got, plain,
                 `${rel(file)} exports the same beside ${values[i]}`)
         })
+    }
+})
+
+// What a consumer does with each of `BUILD_TOOLS`: `use` calls the
+// export and evaluates to whether the result is usable.
+const SOURCE = `import { define } from 'microtags'
+define('my-el').render(() => '<p></p>').setup(() => {})`
+const PLUGIN = `(p => typeof p === 'object' && p !== null &&
+    typeof p.name === 'string')(entry.microtags())`
+const TOOL_USES:Record<string, string> = {
+    './build': `(r => typeof r.code === 'string' &&
+        Array.isArray(r.warnings))(entry.transform(${
+            JSON.stringify(SOURCE)}))`,
+    './esbuild': PLUGIN,
+    './vite': PLUGIN,
+}
+
+// The package name resolves to `dist/` through the self-reference, so
+// this needs the checkout as the working directory.
+for (const tool of BUILD_TOOLS) {
+    const name = 'microtags' + tool.slice(1)
+    const print = `process.stdout.write(String(${TOOL_USES[tool]}))`
+
+    test(`${name} loads through import and require`, async t => {
+        const [esm, cjs] = await Promise.all([
+            runNode(['--input-type=module', '-e',
+                `import * as entry from '${name}'\n${print}`]),
+            runNode(['--input-type=commonjs', '-e',
+                `const entry = require('${name}')\n${print}`]),
+        ])
+        t.equal(esm, 'true', `import: ${name} loads and its export works`)
+        t.equal(cjs, 'true', `require: ${name} loads and its export works`)
+    })
+}
+
+test('a missing typescript gives the peer message', async t => {
+    // outside the checkout, so that `typescript` does not resolve
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-'))
+    try {
+        for (const [built, copy] of [
+            ['build.js', 'build.mjs'],
+            ['build.cjs', 'build.cjs'],
+        ]) {
+            const file = path.join(dir, copy)
+            fs.copyFileSync(path.join(DIST, built), file)
+            const got = await runNode([file])
+            const named = got.includes('peer dependency')
+            t.ok(named, `${built} names the peer dependency` +
+                (named ? '' : `: ${got}`))
+        }
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
     }
 })
